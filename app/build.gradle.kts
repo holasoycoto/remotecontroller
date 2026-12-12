@@ -10,10 +10,21 @@ android {
 
     defaultConfig {
         applicationId = "app.webdrive.remote"
-        minSdk = 26
+        minSdk = 21
         targetSdk = 34
         versionCode = 1
         versionName = "1.0.0"
+    }
+
+    // Clave de debug fija (incluida en el repo). Sin esto cada build de GitHub Actions
+    // se firma con una clave distinta y Android no deja actualizar una instalacion previa.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {

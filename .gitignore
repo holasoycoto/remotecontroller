@@ -12,3 +12,5 @@ captures/
 *.aab
 *.keystore
 *.jks
+# clave de DEBUG compartida (no es secreta); las de release nunca se suben
+!app/debug.keystore

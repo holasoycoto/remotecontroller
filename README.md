@@ -26,7 +26,22 @@ App Android para manejar un vehículo de GTA:SA (SA:MP) desde el celular, y el m
 3. Cuando termine, el APK está en **Artifacts → remote-controller-debug** (`app-debug.apk`).
 4. Para publicarlo como release: `git tag v1.0.0 && git push origin v1.0.0`. El workflow adjunta el APK al release.
 
-El APK es de **debug** (firmado con la clave de debug, se instala directo, hay que permitir "orígenes desconocidos"). Si más adelante quieres un APK de release firmado con tu propia clave, hay que agregar el keystore como *secret* del repo y un paso de firma al workflow.
+El APK es de **debug** (firmado con la clave de debug del repo; se instala directo). Si más adelante quieres un APK de release firmado con tu propia clave, hay que agregar el keystore como *secret* del repo y un paso de firma al workflow.
+
+### Instalar el APK en el celular
+
+1. **Artifacts** baja un `.zip`: descomprímelo y toca el `app-debug.apk` que hay dentro (no el `.zip`).
+2. Android pide permitir "instalar apps desconocidas" para la app desde la que lo abras (navegador, Archivos...).
+3. Funciona desde Android 5.0 (API 21).
+
+Todos los builds se firman con la clave de debug incluida en el repo (`app/debug.keystore`), así que las versiones nuevas se instalan **encima** de las anteriores sin perder nada.
+
+**Si sale "No se instaló la app"**:
+
+- **Ya tenías instalado un APK anterior** hecho por Actions *antes* de agregar `app/debug.keystore`: esos APK estaban firmados con una clave distinta en cada corrida. Desinstala la app una vez y vuelve a instalar. A partir de ahí no vuelve a pasar.
+- Revisa que no sea el `.zip` y que el archivo se haya descargado completo (pesa varios MB).
+- Poco espacio libre en el celular.
+- Para ver el motivo exacto, con el celular por USB y depuración USB activada: `adb install -r app-debug.apk`. Muestra un código como `INSTALL_FAILED_UPDATE_INCOMPATIBLE` (firma distinta) o `INSTALL_FAILED_OLDER_SDK` (Android demasiado viejo).
 
 ### En tu PC
 
