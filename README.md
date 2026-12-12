@@ -1,0 +1,142 @@
+# Remote Controller
+
+App Android para manejar un vehículo de GTA:SA (SA:MP) desde el celular, y el mod de MoonLoader al que se conecta.
+
+```
+ celular (Wi-Fi) ──HTTP──▶ mod MoonLoader (webdrive.lua) ──▶ GTA:SA
+   app/                      mod/moonloader/
+```
+
+## Contenido del repositorio
+
+| Carpeta | Qué hay |
+|---------|---------|
+| `app/` | App Android (Kotlin + Jetpack Compose), pantalla horizontal |
+| `mod/moonloader/` | El mod: `webdrive.lua` + `lib/webdrive/` (protocolo v2) y la página web de prueba original |
+| `mod/tests/` | Pruebas del mod (Lua 5.1 + LuaSocket) |
+| `docs/PROTOCOL.md` | Protocolo entre la app y el mod |
+| `.github/workflows/android.yml` | Compila el APK y corre las pruebas |
+
+## Compilar la app
+
+### En GitHub (sin instalar nada)
+
+1. Sube este repositorio a GitHub.
+2. Pestaña **Actions → Android CI** (corre solo en cada `push`; también con *Run workflow*).
+3. Cuando termine, el APK está en **Artifacts → remote-controller-debug** (`app-debug.apk`).
+4. Para publicarlo como release: `git tag v1.0.0 && git push origin v1.0.0`. El workflow adjunta el APK al release.
+
+El APK es de **debug** (firmado con la clave de debug, se instala directo, hay que permitir "orígenes desconocidos"). Si más adelante quieres un APK de release firmado con tu propia clave, hay que agregar el keystore como *secret* del repo y un paso de firma al workflow.
+
+### En tu PC
+
+Con JDK 17 y el Android SDK (o abriendo la carpeta con Android Studio):
+
+```
+./gradlew assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
+./gradlew testDebugUnitTest    # pruebas del protocolo
+```
+
+## Instalar el mod
+
+1. Copia el contenido de `mod/moonloader/` dentro de la carpeta `moonloader` de tu GTA:SA (reemplaza `webdrive.lua`, `lib/webdrive/*` y deja `AnalogControlWeb.html` junto a `webdrive.lua`).
+2. Hace falta **LuaSocket** (`require 'socket'`), igual que con la versión anterior.
+3. Al entrar al juego, el chat muestra algo así:
+   ```
+   [WebDrive] App: IP 192.168.0.15 | puerto 8765 | PIN: 04817392
+   ```
+   El PIN cambia cada vez que se carga el script.
+
+## Usar la app
+
+1. Celular y PC en la **misma red Wi-Fi**. Si Windows pregunta por el firewall al cargar el mod, permite el acceso en redes privadas (puerto `8765`).
+2. Abre la app, escribe IP, puerto y PIN y toca **Conectar**. Se recuerdan la IP y el puerto.
+3. Sube a un vehículo en el juego.
+4. Para **desconectar**, mantén presionado el panel de información de la app (arriba a la izquierda). El gesto "atrás" está desactivado a propósito para no salir manejando.
+
+Si la conexión se corta, aparece un aviso y la app reintenta sola. El mod suelta los mandos a los 500 ms sin señal.
+
+## Distribución de botones
+
+Los números son los de `esquema.png`.
+
+| Nº | Función | Comportamiento |
+|----|---------|----------------|
+| 1 | Información de la app | Estado, IP:puerto, ping, promedio, jitter, frecuencia (Hz) y errores. Mantener presionado = desconectar |
+| 6 | Luces | Cada toque avanza: apagadas → posición → baja → alta |
+| 7 | Balizas | Alternar. Apaga las luces de giro |
+| 9 / 10 | Luz de giro izquierda / derecha | Alternar. Apagan las balizas |
+| 11 | Volante | Arrastra el dedo alrededor del centro; ±135° = ±100 %. Vuelve solo al centro |
+| 12 | Bocina | Suena mientras la mantienes presionada |
+| 13 | Información del vehículo | Velocidad (km/h), marcha (R/N/D y número real), pasajeros y velocidad del crucero |
+| 14 | Cinturón | Alternar |
+| 15 | Motor | Encender / apagar |
+| 17 | Freno de mano | Alternar |
+| 18 | Limpiaparabrisas | Alternar |
+| 20 | Velocidad crucero | Fija la velocidad actual (mínimo 15 km/h, solo en `D`). Se cancela al frenar |
+| 21 | Luz alta | Alternar |
+| 22 | Abrir puerta (bus) | Alternar (abre / cierra la puerta y susurra `Door: open / closed`) |
+| 26 | Caja de cambios | R arriba, N en el medio, D abajo |
+| 27 | Pedal de freno | La intensidad depende de la altura del dedo |
+| 28 | Pedal de acelerador | Ídem |
+| 5 | Colapsar fila | Esconde / muestra la fila de botones hacia el borde |
+| 2, 3, 4, 8, 16, 19, 23, 24, 25 | Sin función por ahora | Aparecen como círculos vacíos |
+
+**Para asignar una función a un botón libre**: agrega una entrada en `app/src/main/java/app/webdrive/remote/ui/Slots.kt` (clave = número del esquema) y la acción en `Protocol.kt` / `control_core.lua` (`Core.ACTIONS`).
+
+## Qué hace cada acción dentro del juego
+
+Está en `mod/moonloader/lib/webdrive/config.lua`. Hay dos mecanismos que se combinan:
+
+**1. `BACKENDS`: el efecto real en el juego**
+
+| `type` | Qué hace |
+|--------|----------|
+| `native` | Usa funciones de MoonLoader (solo para `engine`, `lights` y `door`) |
+| `key` | Mantiene presionada una tecla de `game.keys.vehicle` mientras la acción esté activa |
+| `chat` | Envía un comando al servidor cuando cambia el valor: `{ type = 'chat', command = '/baliza' }` o uno por valor: `{ type = 'chat', commands = { [0] = '/luces off', [2] = '/luces baja' } }` |
+| `none` | No hace nada en el juego; solo guarda y reporta el estado |
+
+**2. `ROLE`: el "roleo" por susurro**
+
+Lo que el juego no tiene de forma nativa se simula con un mensaje al servidor cada vez que la acción cambia: `sampSendChat('~Driving belt: on')`. Los textos están en `ROLE.MESSAGES` y el formato en `ROLE.FORMAT` (`'~%s'`; usa `'~[%s]'` si tu servidor quiere corchetes). Hay un anti-flood (`MIN_INTERVAL_MS`, 800 ms): si algo cambia varias veces mientras espera, solo se envía el estado final. Detalles en `docs/PROTOCOL.md`.
+
+| Acción | Efecto en el juego | Susurro |
+|--------|--------------------|---------------------------|
+| Motor | `switchCarEngine` (se lee con `isCarEngineOn`) | no |
+| Luces | `forceCarLights` (apagadas / encendidas) | `Lights: off / parking / low beam / high beam` |
+| Puerta | `openCarDoor` (ids en `DOOR_IDS`, por defecto la delantera derecha) / `closeAllCarDoors` | `Door: open / closed` |
+| Freno de mano | tecla `HANDBRAKE` | no |
+| Bocina | tecla `HORN` | no |
+| Crucero | lo resuelve el mod (controlador PI sobre la tecla de acelerar) | no |
+| Cinturón | — | `Driving belt: on / off` |
+| Luces de giro | — | `Turn signal: off / left / right` |
+| Balizas | — | `Hazard lights: on / off` |
+| Limpiaparabrisas | — | `Wipers: on / off` |
+| Luz alta | — | `High beam: on / off` |
+
+Las funciones nativas que usa el mod están todas en la lista de MoonLoader que compartiste. Lo único que esa lista no cubre son los **nombres de las teclas** de `game.keys.vehicle` (`HANDBRAKE`, `HORN`, y `GOLEFT_GORIGHT`, `ACCELERATE`, `BRAKE` de la versión anterior): si alguno no existe en tu versión, el mod avisa en el chat.
+
+Otros ajustes de `config.lua`: `SPEED_TO_KMH` (si el velocímetro no coincide con el de tu servidor), `CRUISE_*` (respuesta del crucero), `PORT`.
+
+## Cambios respecto del mod original (0.2.0)
+
+- `POST /input` responde `200` con el estado del vehículo (antes `204` vacío) y acepta `horn`.
+- Ruta nueva `POST /action`.
+- En marcha `R`, el pedal de freno ahora frena el retroceso (antes quedaba deshabilitado).
+- `webdrive.lua` muestra IP, puerto y PIN para la app.
+- Roleo por susurro para las acciones sin equivalente nativo, y puerta con `openCarDoor`.
+- El panel del vehículo muestra también la marcha real (`getCarCurrentGear`).
+- La página web `AnalogControlWeb.html` sigue funcionando sin cambios.
+
+## Pruebas
+
+```
+cd mod
+lua5.1 tests/core_test.lua            # lógica pura: protocolo, mapeo de pedales, crucero
+python3 tests/integration_test.py     # arranca webdrive.lua con la API del juego simulada y le habla por HTTP
+```
+
+Necesitan `lua5.1` y `lua-socket` (`sudo apt install lua5.1 lua-socket`). El workflow las corre en cada push.
+
+Estas pruebas simulan la API de MoonLoader (`tests/mock_game.lua`); no reemplazan probar el mod dentro de GTA:SA.

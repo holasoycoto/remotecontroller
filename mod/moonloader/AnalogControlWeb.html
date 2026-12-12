@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+    <title>WebDrive</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            font: 16px sans-serif;
+            max-width: 560px;
+            margin: 18px auto;
+            padding: 0 14px;
+            user-select: none;
+        }
+        h1 { font-size: 23px; }
+        button, input { font: inherit; }
+        button { min-height: 44px; }
+        #pin { width: 130px; min-height: 40px; }
+        #status { min-height: 1.4em; }
+        .row { display: flex; gap: 8px; align-items: center; }
+        .gear { flex: 1; }
+        .selected { background: #b8e0ff; }
+        .controls {
+            display: flex;
+            align-items: end;
+            justify-content: space-around;
+            gap: 10px;
+            margin-top: 20px;
+        }
+        .wheel-column, .pedal-column { text-align: center; }
+        .wheel-pad {
+            width: min(58vw, 270px);
+            height: min(58vw, 270px);
+            touch-action: none;
+            display: grid;
+            place-items: center;
+            border-radius: 50%;
+            background: #e8edf2;
+        }
+        #wheelGraphic {
+            width: 88%;
+            height: 88%;
+            transform: rotate(0deg);
+            pointer-events: none;
+        }
+        .pedals { display: flex; gap: 10px; }
+        .pedal {
+            position: relative;
+            overflow: hidden;
+            width: clamp(62px, 18vw, 88px);
+            height: min(48vw, 220px);
+            min-height: 150px;
+            border: 2px solid #59636e;
+            border-radius: 12px;
+            background: repeating-linear-gradient(
+                0deg, #f8f8f8, #f8f8f8 14px, #e2e5e8 15px, #e2e5e8 17px
+            );
+            touch-action: none;
+        }
+        .pedal-fill {
+            position: absolute;
+            inset: auto 0 0;
+            height: 0;
+            background: #83c99a;
+            opacity: 0.65;
+            pointer-events: none;
+        }
+        #brakePedal .pedal-fill { background: #e38a8a; }
+        .pedal-name, .pedal-value {
+            position: absolute;
+            left: 0;
+            right: 0;
+            z-index: 1;
+            text-align: center;
+            pointer-events: none;
+        }
+        .pedal-name { top: 8px; font-size: 12px; }
+        .pedal-value { top: 50%; font-weight: bold; }
+        .disabled { opacity: 0.4; pointer-events: none; }
+        .hint { color: #555; font-size: 13px; line-height: 1.4; }
+        #stop { width: 100%; margin-top: 12px; min-height: 50px; }
+        @media (max-width: 430px) {
+            .controls { gap: 4px; }
+            .wheel-pad { width: min(48vw, 210px); height: min(48vw, 210px); }
+            .pedals { gap: 6px; }
+            .pedal {
+                width: clamp(54px, 16vw, 72px);
+                height: min(48vw, 190px);
+                min-height: 140px;
+            }
+            .pedal-name { font-size: 10px; }
+        }
+    </style>
+</head>
+<body>
+    <h1>WebDrive</h1>
+    <div class="row">
+        <label for="pin">PIN</label>
+        <input id="pin" inputmode="numeric" maxlength="8" autocomplete="one-time-code">
+        <button id="connect">Conectar</button>
+    </div>
+    <p id="status">Desconectado</p>
+
+    <fieldset>
+        <legend>Modo</legend>
+        <div class="row">
+            <button class="gear" data-gear="N">N</button>
+            <button class="gear" data-gear="D">D</button>
+            <button class="gear" data-gear="R">R</button>
+        </div>
+    </fieldset>
+
+    <div class="controls">
+        <div class="wheel-column">
+            <div class="wheel-pad" id="wheelPad" aria-label="Volante virtual">
+                <svg id="wheelGraphic" viewBox="0 0 220 220" aria-hidden="true">
+                    <circle cx="110" cy="110" r="82" fill="none" stroke="#333" stroke-width="16"/>
+                    <path d="M110 28 L110 87 M110 132 L56 188 M110 132 L164 188"
+                        fill="none" stroke="#333" stroke-width="14" stroke-linecap="round"/>
+                    <circle cx="110" cy="110" r="22" fill="#59636e"/>
+                </svg>
+            </div>
+            <strong>Giro <output id="steeringValue">0%</output></strong>
+        </div>
+        <div class="pedal-column">
+            <div class="pedals">
+                <div class="pedal" id="throttlePedal" aria-label="Acelerador">
+                    <div class="pedal-fill"></div>
+                    <span class="pedal-name">ACELERADOR</span>
+                    <output class="pedal-value">0%</output>
+                </div>
+                <div class="pedal" id="brakePedal" aria-label="Freno">
+                    <div class="pedal-fill"></div>
+                    <span class="pedal-name">FRENO</span>
+                    <output class="pedal-value">0%</output>
+                </div>
+            </div>
+            <p class="hint">Toca y desliza hacia arriba para aumentar la intensidad; suelta para liberar.</p>
+        </div>
+    </div>
+
+    <button id="stop" disabled>Parada</button>
+    <p class="hint">Tocar el volante o un pedal activa el control. Soltarlo, cambiar de modo o perder la conexión libera los mandos.</p>
+
+    <script>
+        const pinInput = document.getElementById('pin');
+        const statusText = document.getElementById('status');
+        const connectButton = document.getElementById('connect');
+        const stopButton = document.getElementById('stop');
+        const wheelPad = document.getElementById('wheelPad');
+        const wheelGraphic = document.getElementById('wheelGraphic');
+        const steeringValue = document.getElementById('steeringValue');
+        const throttlePedal = document.getElementById('throttlePedal');
+        const brakePedal = document.getElementById('brakePedal');
+        const activePointers = new Map();
+        const values = { steering: 0, throttle: 0, brake: 0 };
+        let pin = '';
+        let gear = 'N';
+        let connected = false;
+        let sending = false;
+        const requestTimeoutMs = 2000;
+
+        function setGear(value) {
+            gear = value;
+            activePointers.clear();
+            setSteering(0);
+            values.throttle = 0;
+            values.brake = 0;
+            updatePedal(throttlePedal, 0);
+            updatePedal(brakePedal, 0);
+            document.querySelectorAll('.gear').forEach(button => {
+                button.classList.toggle('selected', button.dataset.gear === gear);
+            });
+            brakePedal.classList.toggle('disabled', gear === 'R');
+            sendState();
+        }
+
+        function updatePedal(element, value) {
+            element.querySelector('.pedal-fill').style.height = value + '%';
+            element.querySelector('.pedal-value').value = value + '%';
+        }
+
+        function setSteering(value) {
+            values.steering = Math.max(-100, Math.min(100, Math.round(value)));
+            steeringValue.value = values.steering + '%';
+            wheelGraphic.style.transform = 'rotate(' + values.steering * 1.2 + 'deg)';
+        }
+
+        function readWheel(event) {
+            const rect = wheelPad.getBoundingClientRect();
+            const horizontal = (event.clientX - rect.left - rect.width / 2)
+                / (rect.width * 0.36);
+            setSteering(horizontal * 100);
+        }
+
+        function readPedal(event, element, name) {
+            const rect = element.getBoundingClientRect();
+            const intensity = Math.round(
+                (1 - (event.clientY - rect.top) / rect.height) * 100
+            );
+            values[name] = Math.max(0, Math.min(100, intensity));
+            updatePedal(element, values[name]);
+        }
+
+        async function sendState() {
+            if (!connected || sending) return;
+            sending = true;
+            const enabled = activePointers.size > 0;
+            const body = new URLSearchParams({
+                pin,
+                gear,
+                enabled: enabled ? '1' : '0',
+                steering: enabled ? String(values.steering) : '0',
+                throttle: enabled ? String(values.throttle) : '0',
+                brake: enabled ? String(values.brake) : '0'
+            });
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), requestTimeoutMs);
+            try {
+                const response = await fetch('/input', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain' },
+                    body: body.toString(),
+                    signal: controller.signal
+                });
+                if (!response.ok) {
+                    throw new Error(response.status === 403 ? 'PIN incorrecto o origen rechazado' : 'HTTP ' + response.status);
+                }
+            } catch (error) {
+                connected = false;
+                activePointers.clear();
+                setSteering(0);
+                values.throttle = 0;
+                values.brake = 0;
+                updatePedal(throttlePedal, 0);
+                updatePedal(brakePedal, 0);
+                stopButton.disabled = true;
+                const reason = error.name === 'AbortError'
+                    ? 'El servidor no respondio en ' + requestTimeoutMs + ' ms.'
+                    : error.message;
+                statusText.textContent = 'Conexion perdida. ' + reason;
+            } finally {
+                clearTimeout(timeout);
+                sending = false;
+            }
+        }
+
+        function pressControl(event, control) {
+            if (!connected || (control === 'brake' && gear === 'R')) return;
+            event.preventDefault();
+            activePointers.set(event.pointerId, control);
+            event.currentTarget.setPointerCapture(event.pointerId);
+            if (control === 'wheel') readWheel(event);
+            if (control === 'throttle') readPedal(event, throttlePedal, 'throttle');
+            if (control === 'brake') readPedal(event, brakePedal, 'brake');
+            statusText.textContent = 'Control activo: ' + gear;
+            sendState();
+        }
+
+        function moveControl(event, control) {
+            if (activePointers.get(event.pointerId) !== control) return;
+            if (control === 'wheel') readWheel(event);
+            if (control === 'throttle') readPedal(event, throttlePedal, 'throttle');
+            if (control === 'brake') readPedal(event, brakePedal, 'brake');
+            sendState();
+        }
+
+        function releaseControl(event) {
+            const control = activePointers.get(event.pointerId);
+            if (!control) return;
+            activePointers.delete(event.pointerId);
+            if (control === 'wheel') setSteering(0);
+            if (control === 'throttle') {
+                values.throttle = 0;
+                updatePedal(throttlePedal, 0);
+            }
+            if (control === 'brake') {
+                values.brake = 0;
+                updatePedal(brakePedal, 0);
+            }
+            statusText.textContent = activePointers.size > 0
+                ? 'Control activo: ' + gear
+                : 'Conectado. Controles liberados.';
+            sendState();
+        }
+
+        function releaseAll() {
+            activePointers.clear();
+            setSteering(0);
+            values.throttle = 0;
+            values.brake = 0;
+            updatePedal(throttlePedal, 0);
+            updatePedal(brakePedal, 0);
+            sendState();
+        }
+
+        connectButton.addEventListener('click', async () => {
+            pin = pinInput.value.trim();
+            if (!pin) {
+                statusText.textContent = 'Ingresa el PIN mostrado en el juego.';
+                return;
+            }
+            connected = true;
+            await sendState();
+            if (connected) {
+                stopButton.disabled = false;
+                statusText.textContent = 'Conectado. Toca el volante o un pedal.';
+            }
+        });
+
+        document.querySelectorAll('.gear').forEach(button => {
+            button.addEventListener('click', () => setGear(button.dataset.gear));
+        });
+
+        wheelPad.addEventListener('pointerdown', event => pressControl(event, 'wheel'));
+        wheelPad.addEventListener('pointermove', event => moveControl(event, 'wheel'));
+        throttlePedal.addEventListener('pointerdown', event => pressControl(event, 'throttle'));
+        throttlePedal.addEventListener('pointermove', event => moveControl(event, 'throttle'));
+        brakePedal.addEventListener('pointerdown', event => pressControl(event, 'brake'));
+        brakePedal.addEventListener('pointermove', event => moveControl(event, 'brake'));
+        document.addEventListener('pointerup', releaseControl);
+        document.addEventListener('pointercancel', releaseControl);
+        stopButton.addEventListener('click', releaseAll);
+        window.addEventListener('blur', releaseAll);
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) releaseAll();
+        });
+
+        setInterval(sendState, 100);
+        document.querySelector('[data-gear="N"]').classList.add('selected');
+    </script>
+</body>
+</html>
