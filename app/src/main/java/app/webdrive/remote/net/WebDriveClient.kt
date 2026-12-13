@@ -26,8 +26,8 @@ class WebDriveClient(
     private val host: String,
     private val port: Int,
     private val pin: String,
-    private val connectTimeoutMs: Int = 1000,
-    private val readTimeoutMs: Int = 1500
+    private val connectTimeoutMs: Int = 500,
+    private val readTimeoutMs: Int = 800
 ) {
     fun sendInput(input: ControlInput): ApiResult =
         post("/input", Protocol.encodeInput(pin, input))

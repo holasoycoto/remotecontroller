@@ -138,7 +138,7 @@ try:
     # --- mandos analogicos -------------------------------------------------
     hold(0.3, enabled=1, gear='D', steering=-40, throttle=50, brake=0)
     k = keys()
-    check('steering/accelerate mapeados', k['GOLEFT_GORIGHT'] == '-42' and k['ACCELERATE'] == '128' and k['BRAKE'] == '0', k)
+    check('steering/accelerate mapeados', k['GOLEFT_GORIGHT'] == '-51' and k['ACCELERATE'] == '128' and k['BRAKE'] == '0', k)
     hold(0.3, enabled=1, gear='D', steering=0, throttle=0, brake=50)
     check('freno en D con auto en movimiento', keys()['BRAKE'] == '60', keys())
     hold(0.3, enabled=1, gear='D', horn=1)
@@ -146,9 +146,22 @@ try:
     hold(0.3, enabled=0, gear='D', horn=0)
     k = keys()
     check('soltar libera todo', k['HORN'] == '0' and k['ACCELERATE'] == '0' and k['GOLEFT_GORIGHT'] == '0', k)
-    hold(0.2, enabled=1, gear='D', throttle=100)
-    time.sleep(0.8)  # sin latidos: el mod debe soltar solo
-    check('sin latido se sueltan los mandos', keys()['ACCELERATE'] == '0', keys())
+    # --- perdida de senal: mantener la ultima entrada y soltar de a poco ----------
+    hold(0.2, enabled=1, gear='D', steering=100, throttle=100, horn=1)
+    time.sleep(1.0)   # edad ~1.0 s: pasado el limite (0.5 s) pero dentro del mantenimiento (hasta 2.0 s)
+    k = keys()
+    check('sin senal: se mantiene el acelerador', k['ACCELERATE'] == '255', k)
+    check('sin senal: se mantiene la direccion', k['GOLEFT_GORIGHT'] == '128', k)
+    check('sin senal: la bocina NO queda trabada', k['HORN'] == '0', k)
+    time.sleep(1.45)  # edad ~2.5 s: a mitad de la rampa (2.0 s a 3.0 s)
+    value = int(keys()['ACCELERATE'])
+    check('sin senal: se suelta de forma gradual', 10 < value < 245, value)
+    time.sleep(1.2)   # edad ~3.7 s
+    k = keys()
+    check('sin senal: pasada la rampa se sueltan los mandos', k['ACCELERATE'] == '0' and k['GOLEFT_GORIGHT'] == '0', k)
+    hold(0.2, enabled=1, gear='D', steering=-100, throttle=50)
+    check('al volver la senal se retoman los mandos', keys()['ACCELERATE'] == '128' and keys()['GOLEFT_GORIGHT'] == '-128', keys())
+    hold(0.1, enabled=0)
 
     # --- acciones ----------------------------------------------------------
     status, body = send_action('engine', 0)

@@ -117,9 +117,10 @@ function GameAdapter.release()
     info.active = false
 end
 
-local function currentValue(name, state, input)
+-- La bocina solo suena con senal normal: si se perdio la conexion no debe quedar trabada.
+local function currentValue(name, state, input, mode)
     if name == 'horn' then
-        return input.horn and 1 or 0
+        return (input.horn and mode == 'live') and 1 or 0
     end
     return state[name] or 0
 end
@@ -199,9 +200,12 @@ function GameAdapter.update(core, input, lastInputAt, config, state)
         pumpRole(core, now, config)
     end
 
-    if not vehicle
-        or not input
-        or not core.isInputFresh(now, lastInputAt, config.INPUT_TIMEOUT_MS) then
+    local factor, mode = 0, 'lost'
+    if input then
+        factor, mode = core.signalState(core.elapsedMs(now, lastInputAt), config)
+    end
+
+    if not vehicle or not input or mode == 'lost' then
         if state.cruise == 1 then
             stopCruise(state)
         end
@@ -229,13 +233,20 @@ function GameAdapter.update(core, input, lastInputAt, config, state)
         desired[vehicleKeys.ACCELERATE] = math.max(desired[vehicleKeys.ACCELERATE] or 0, cruiseAccelerate)
     end
 
+    -- senal perdida y soltando de a poco: se baja direccion, acelerador y freno
+    if factor < 1 then
+        for keyId, value in pairs(desired) do
+            desired[keyId] = core.scaleInput(value, factor)
+        end
+    end
+
     for name, backend in pairs(config.BACKENDS) do
         if backend.type == 'key' then
             local keyId = vehicleKeys[backend.key]
             if keyId == nil then
                 warnOnce('key:' .. name, 'game.keys.vehicle.' .. tostring(backend.key)
                     .. ' no existe (accion ' .. name .. ')')
-            elseif currentValue(name, state, input) ~= 0 then
+            elseif currentValue(name, state, input, mode) ~= 0 then
                 desired[keyId] = 255
             end
         end

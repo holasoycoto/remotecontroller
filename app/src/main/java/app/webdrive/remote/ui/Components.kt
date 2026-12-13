@@ -1,5 +1,6 @@
 package app.webdrive.remote.ui
 
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,6 +34,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,7 +59,10 @@ private fun rememberBlink(): Float {
     return alpha
 }
 
-/** Boton redondo con etiqueta (hasta 2 lineas) y subetiqueta opcional. */
+/**
+ * Boton redondo. Con [icon] muestra el icono y debajo un texto corto ([subLabel] o, si no hay,
+ * [label]); sin icono, la etiqueta en 1 o 2 lineas con la subetiqueta debajo.
+ */
 @Composable
 fun GameButton(
     label: String,
@@ -66,16 +72,14 @@ fun GameButton(
     activeColor: Color = Palette.green,
     subLabel: String? = null,
     blink: Boolean = false,
+    @DrawableRes icon: Int? = null,
     onClick: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     val blinkAlpha = if (active && blink) rememberBlink() else 1f
     val ringColor = if (active) activeColor.copy(alpha = blinkAlpha) else Palette.stroke
     val fill = if (active) activeColor.copy(alpha = 0.20f * blinkAlpha) else Palette.panel
-
-    // Ajusta la letra para que la linea mas larga entre en el circulo.
-    val longest = label.lines().maxOf { it.length }.coerceAtLeast(1)
-    val labelSize = min(diameter.value * 0.24f, diameter.value * 0.80f / (longest * 0.62f))
+    val contentColor = if (active) activeColor else Palette.dim
 
     Box(
         modifier = modifier
@@ -90,26 +94,49 @@ fun GameButton(
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = label,
-                color = if (active) Palette.text else Palette.dim,
-                fontSize = labelSize.sp,
-                lineHeight = (labelSize * 1.1f).sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                softWrap = false
-            )
-            if (subLabel != null) {
+            if (icon != null) {
+                val caption = subLabel ?: label
+                Icon(
+                    painter = painterResource(id = icon),
+                    contentDescription = label,
+                    tint = contentColor,
+                    modifier = Modifier.size(diameter * 0.46f)
+                )
+                val captionSize = min(diameter.value * 0.17f, diameter.value * 0.78f / (caption.length.coerceAtLeast(1) * 0.62f))
                 Text(
-                    text = subLabel,
-                    color = if (active) activeColor else Palette.dim,
-                    fontSize = (labelSize * 0.85f).sp,
-                    lineHeight = (labelSize * 0.95f).sp,
-                    fontWeight = FontWeight.Medium,
+                    text = caption,
+                    color = if (active) Palette.text else Palette.dim,
+                    fontSize = captionSize.sp,
+                    lineHeight = (captionSize * 1.1f).sp,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     softWrap = false
                 )
+            } else {
+                // Ajusta la letra para que la linea mas larga entre en el circulo.
+                val longest = label.lines().maxOf { it.length }.coerceAtLeast(1)
+                val labelSize = min(diameter.value * 0.24f, diameter.value * 0.80f / (longest * 0.62f))
+                Text(
+                    text = label,
+                    color = if (active) Palette.text else Palette.dim,
+                    fontSize = labelSize.sp,
+                    lineHeight = (labelSize * 1.1f).sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    softWrap = false
+                )
+                if (subLabel != null) {
+                    Text(
+                        text = subLabel,
+                        color = contentColor,
+                        fontSize = (labelSize * 0.85f).sp,
+                        lineHeight = (labelSize * 0.95f).sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
     }

@@ -1,6 +1,9 @@
 package app.webdrive.remote
 
 import android.app.Application
+import android.content.Context
+import android.net.wifi.WifiManager
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.webdrive.remote.data.Prefs
@@ -82,11 +85,13 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private val requestLock = Mutex()
     private var client: WebDriveClient? = null
     private var loopJob: Job? = null
+    private var wifiLock: WifiManager.WifiLock? = null
 
     // --- Mandos que llegan de la interfaz -----------------------------------
 
-    fun wheel(percent: Int, down: Boolean) =
-        controls.update { it.copy(steering = percent.coerceIn(-100, 100), wheelDown = down) }
+    /** [active] es true mientras el dedo esta en el volante y mientras este vuelve al centro. */
+    fun wheel(percent: Int, active: Boolean) =
+        controls.update { it.copy(steering = percent.coerceIn(-100, 100), wheelDown = active) }
 
     fun throttle(percent: Int, down: Boolean) =
         controls.update { it.copy(throttle = percent.coerceIn(0, 100), throttleDown = down) }
@@ -96,7 +101,17 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     fun horn(pressed: Boolean) = controls.update { it.copy(horn = pressed) }
 
-    fun selectGear(gear: Gear) {
+    /**
+     * Pide un cambio de marcha. Entrar en reversa con el vehiculo en movimiento se
+     * rechaza: es justo el toque accidental que convierte un frenazo en marcha atras.
+     */
+    fun requestGear(gear: Gear) {
+        if (gear == _gear.value) return
+        val vehicle = _vehicle.value
+        if (gear == Gear.R && vehicle.inCar && vehicle.speedKmh > REVERSE_LOCK_KMH) {
+            _notices.tryEmit("Detén el vehículo para pasar a reversa.")
+            return
+        }
         _gear.value = gear
     }
 
@@ -176,12 +191,51 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private fun stopLoop() {
         loopJob?.cancel()
         loopJob = null
+        releaseWifiLock()
     }
 
     private fun startLoop() {
         val activeClient = client ?: return
         loopJob?.cancel()
+        acquireWifiLock()
         loopJob = viewModelScope.launch(Dispatchers.IO) { runLoop(activeClient) }
+    }
+
+    /**
+     * Pide al Wi-Fi que no entre en ahorro de energia mientras se maneja: el ahorro es una
+     * causa tipica de picos de latencia de cientos de ms (y de "microcortes") en el celular.
+     */
+    private fun acquireWifiLock() {
+        if (wifiLock?.isHeld == true) return
+        try {
+            val manager = getApplication<Application>().applicationContext
+                .getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+            @Suppress("DEPRECATION")
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            val lock = manager.createWifiLock(mode, "RemoteController")
+            lock.setReferenceCounted(false)
+            lock.acquire()
+            wifiLock = lock
+        } catch (_: RuntimeException) {
+            // sin permiso o sin Wi-Fi: la app sigue funcionando igual
+        }
+    }
+
+    private fun releaseWifiLock() {
+        try {
+            wifiLock?.takeIf { it.isHeld }?.release()
+        } catch (_: RuntimeException) {
+        }
+        wifiLock = null
+    }
+
+    override fun onCleared() {
+        releaseWifiLock()
+        super.onCleared()
     }
 
     private fun fail(message: String) {
@@ -194,32 +248,34 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private suspend fun runLoop(activeClient: WebDriveClient) {
         val rtts = ArrayDeque<Long>()
         val okTimes = ArrayDeque<Long>()
-        var consecutiveFailures = 0
         var totalFailed = 0L
         var lastStatsAt = 0L
+        var lastOkAt = System.nanoTime() / 1_000_000
 
         while (currentCoroutineContext().isActive) {
             val loopStart = System.nanoTime()
+            // Siempre se manda el estado ACTUAL de los mandos: apenas vuelve la conexion, el
+            // vehiculo retoma lo que el usuario esta tocando en ese momento.
             val input = controls.value.toInput(_gear.value)
             val result = requestLock.withLock { activeClient.sendInput(input) }
             val connecting = _connection.value.status == LinkStatus.CONNECTING
+            var failed = false
 
             when (result) {
                 is ApiResult.Ok -> {
-                    consecutiveFailures = 0
+                    lastOkAt = System.nanoTime() / 1_000_000
                     _vehicle.value = result.state
                     if (_connection.value.status != LinkStatus.CONNECTED) {
                         _connection.update { it.copy(status = LinkStatus.CONNECTED, error = null) }
                     }
 
-                    val nowMs = System.nanoTime() / 1_000_000
                     rtts.addLast(result.rttMs)
                     if (rtts.size > RTT_WINDOW) rtts.removeFirst()
-                    okTimes.addLast(nowMs)
-                    while (okTimes.isNotEmpty() && nowMs - okTimes.first() > 1000) okTimes.removeFirst()
+                    okTimes.addLast(lastOkAt)
+                    while (okTimes.isNotEmpty() && lastOkAt - okTimes.first() > 1000) okTimes.removeFirst()
 
-                    if (nowMs - lastStatsAt >= STATS_INTERVAL_MS) {
-                        lastStatsAt = nowMs
+                    if (lastOkAt - lastStatsAt >= STATS_INTERVAL_MS) {
+                        lastStatsAt = lastOkAt
                         _stats.value = LinkStats(
                             pingMs = result.rttMs.toInt(),
                             avgMs = rtts.average().toInt(),
@@ -232,35 +288,34 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
                 is ApiResult.Rejected -> {
                     totalFailed++
+                    failed = true
                     if (connecting || result.code == 403) {
                         fail(result.message)
                         return
                     }
-                    consecutiveFailures++
                 }
 
                 is ApiResult.Failure -> {
                     totalFailed++
+                    failed = true
                     if (connecting) {
                         fail(result.message)
                         return
                     }
-                    consecutiveFailures++
                 }
             }
 
-            if (consecutiveFailures >= RECONNECT_AFTER_FAILURES
-                && _connection.value.status == LinkStatus.CONNECTED
-            ) {
+            // "Sin senal" se decide por tiempo sin respuestas, no por cantidad de fallos.
+            val silentMs = System.nanoTime() / 1_000_000 - lastOkAt
+            if (silentMs > SIGNAL_LOST_AFTER_MS && _connection.value.status == LinkStatus.CONNECTED) {
                 _connection.update { it.copy(status = LinkStatus.RECONNECTING) }
             }
 
-            if (consecutiveFailures > 0) {
-                delay(RETRY_DELAY_MS)
-            } else {
-                val elapsedMs = (System.nanoTime() - loopStart) / 1_000_000
-                delay((SEND_INTERVAL_MS - elapsedMs).coerceAtLeast(1))
-            }
+            // Tras un fallo se reintenta enseguida (sin esperas largas): cada decima de segundo
+            // perdida es tiempo en el que el mod esta sin datos.
+            val elapsedMs = (System.nanoTime() - loopStart) / 1_000_000
+            val pace = if (failed) RETRY_PACE_MS else SEND_INTERVAL_MS
+            delay((pace - elapsedMs).coerceAtLeast(1))
         }
     }
 
@@ -284,11 +339,14 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     companion object {
-        /** Intervalo entre latidos. El mod suelta los mandos si pasan 500 ms sin recibir nada. */
+        /** Intervalo entre latidos. El mod mantiene la ultima entrada ante cortes breves (ver config.lua). */
         const val SEND_INTERVAL_MS = 50L
-        private const val RETRY_DELAY_MS = 400L
-        private const val RECONNECT_AFTER_FAILURES = 3
+        private const val RETRY_PACE_MS = 100L
+        private const val SIGNAL_LOST_AFTER_MS = 1500L
         private const val RTT_WINDOW = 20
         private const val STATS_INTERVAL_MS = 300L
+
+        /** Por encima de esta velocidad no se puede entrar en reversa. */
+        const val REVERSE_LOCK_KMH = 5f
     }
 }

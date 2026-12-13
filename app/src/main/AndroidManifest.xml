@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Mantener el Wi-Fi en modo de baja latencia mientras se maneja (WifiLock). -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- El mod del juego sirve HTTP plano en la red local, por eso se permite cleartext. -->
     <application

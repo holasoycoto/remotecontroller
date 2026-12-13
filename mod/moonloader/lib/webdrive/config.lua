@@ -6,11 +6,23 @@ return {
     CLIENT_TIMEOUT_SECONDS = 3,
 
     -- Mandos analogicos
-    STEERING_LIMIT = 105,
+    -- STEERING_LIMIT: valor maximo de la tecla de direccion del juego (rango -128..128).
+    STEERING_LIMIT = 128,
     THROTTLE_LIMIT = 255,
     BRAKE_LIMIT = 120,
-    INPUT_TIMEOUT_MS = 500,
     STOP_BRAKE_SPEED = 0.5,
+
+    -- Perdida de senal. Si dejan de llegar datos de la app:
+    --   1) pasados INPUT_TIMEOUT_MS se considera "senal perdida";
+    --   2) durante HOLD_LAST_MS se sigue aplicando la ultima entrada recibida
+    --      (aguanta microcortes del Wi-Fi sin soltar acelerador ni volante);
+    --   3) despues se suelta de forma gradual durante RELEASE_RAMP_MS;
+    --   4) pasado eso se sueltan los mandos y se cancela el crucero.
+    -- La bocina nunca se mantiene. Pon HOLD_LAST_MS = 0 y RELEASE_RAMP_MS = 0 para
+    -- soltar todo apenas se pierda la senal (comportamiento de la version 0.3).
+    INPUT_TIMEOUT_MS = 500,
+    HOLD_LAST_MS = 1500,
+    RELEASE_RAMP_MS = 1000,
 
     -- Informacion del vehiculo
     -- getCarSpeed() * SPEED_TO_KMH = km/h mostrados en la app. Ajustalo si el

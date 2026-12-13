@@ -15,6 +15,7 @@ App Android para manejar un vehículo de GTA:SA (SA:MP) desde el celular, y el m
 | `mod/moonloader/` | El mod: `webdrive.lua` + `lib/webdrive/` (protocolo v2) y la página web de prueba original |
 | `mod/tests/` | Pruebas del mod (Lua 5.1 + LuaSocket) |
 | `docs/PROTOCOL.md` | Protocolo entre la app y el mod |
+| `tools/icons.py` | Fuente de los íconos (vectores dibujados a mano); genera los `res/drawable/ic_*.xml` |
 | `.github/workflows/android.yml` | Compila el APK y corre las pruebas |
 
 ## Compilar la app
@@ -71,6 +72,14 @@ Con JDK 17 y el Android SDK (o abriendo la carpeta con Android Studio):
 
 Si la conexión se corta, aparece un aviso y la app reintenta sola. El mod suelta los mandos a los 500 ms sin señal.
 
+## Si se corta la señal
+
+El Wi-Fi puede tener microcortes y el juego puede tardar en responder. Para que eso no se note:
+
+- **En el mod** (`config.lua`): cuando dejan de llegar datos (`INPUT_TIMEOUT_MS`, 500 ms) se sigue aplicando la **última entrada recibida** durante `HOLD_LAST_MS` (1,5 s); después se **suelta de forma gradual** durante `RELEASE_RAMP_MS` (1 s) y recién ahí se sueltan los mandos y se cancela el crucero. La bocina nunca se mantiene. Poniendo ambos valores en 0 vuelve al comportamiento anterior (soltar todo a los 500 ms).
+- **En la app**: tras un fallo reintenta enseguida (antes esperaba 0,4 s), con tiempos de espera más cortos, y siempre manda el estado actual de los mandos; apenas vuelve la señal, el vehículo retoma lo que estés tocando. Si pasan más de 1,5 s sin respuesta aparece el aviso "Conexión perdida". Además pide al celular que mantenga el Wi-Fi en baja latencia mientras manejas (evita el ahorro de energía del Wi-Fi, que causa picos de latencia).
+- En el panel de arriba a la izquierda puedes ver `Err` (pedidos fallidos) y `Jit` (variación de la latencia) para saber si los cortes siguen ocurriendo.
+
 ## Distribución de botones
 
 Los números son los de `esquema.png`.
@@ -81,7 +90,7 @@ Los números son los de `esquema.png`.
 | 6 | Luces | Cada toque avanza: apagadas → posición → baja → alta |
 | 7 | Balizas | Alternar. Apaga las luces de giro |
 | 9 / 10 | Luz de giro izquierda / derecha | Alternar. Apagan las balizas |
-| 11 | Volante | Arrastra el dedo alrededor del centro; ±135° = ±100 %. Vuelve solo al centro |
+| 11 | Volante | Arrastra el dedo alrededor del centro. Vuelta y media (540°) hacia cada lado = giro completo (±128 en el juego). Al soltar vuelve suavemente al centro y la dirección baja con él |
 | 12 | Bocina | Suena mientras la mantienes presionada |
 | 13 | Información del vehículo | Velocidad (km/h), marcha (R/N/D y número real), pasajeros y velocidad del crucero |
 | 14 | Cinturón | Alternar |
@@ -91,8 +100,8 @@ Los números son los de `esquema.png`.
 | 20 | Velocidad crucero | Fija la velocidad actual (mínimo 15 km/h, solo en `D`). Se cancela al frenar |
 | 21 | Luz alta | Alternar |
 | 22 | Abrir puerta (bus) | Alternar (abre / cierra la puerta y susurra `Door: open / closed`) |
-| 26 | Caja de cambios | R arriba, N en el medio, D abajo |
-| 27 | Pedal de freno | La intensidad depende de la altura del dedo |
+| 26 | Caja de cambios | R arriba, N en el medio, D abajo. Es una palanca: hay que **agarrar la perilla y deslizarla** (un toque no hace nada). No deja entrar en reversa con el vehículo en movimiento (más de 5 km/h). Está en el centro de la pantalla, lejos de los pedales |
+| 27 | Pedal de freno | La intensidad depende de la altura del dedo. Funciona también en reversa |
 | 28 | Pedal de acelerador | Ídem |
 | 5 | Colapsar fila | Esconde / muestra la fila de botones hacia el borde |
 | 2, 3, 4, 8, 16, 19, 23, 24, 25 | Sin función por ahora | Aparecen como círculos vacíos |
@@ -132,7 +141,7 @@ Lo que el juego no tiene de forma nativa se simula con un mensaje al servidor ca
 
 Las funciones nativas que usa el mod están todas en la lista de MoonLoader que compartiste. Lo único que esa lista no cubre son los **nombres de las teclas** de `game.keys.vehicle` (`HANDBRAKE`, `HORN`, y `GOLEFT_GORIGHT`, `ACCELERATE`, `BRAKE` de la versión anterior): si alguno no existe en tu versión, el mod avisa en el chat.
 
-Otros ajustes de `config.lua`: `SPEED_TO_KMH` (si el velocímetro no coincide con el de tu servidor), `CRUISE_*` (respuesta del crucero), `PORT`.
+Otros ajustes de `config.lua`: `STEERING_LIMIT` (128 = giro completo del juego), `HOLD_LAST_MS` / `RELEASE_RAMP_MS` (pérdida de señal), `SPEED_TO_KMH` (si el velocímetro no coincide con el de tu servidor), `CRUISE_*` (respuesta del crucero), `PORT`.
 
 ## Cambios respecto del mod original (0.2.0)
 
@@ -142,6 +151,9 @@ Otros ajustes de `config.lua`: `SPEED_TO_KMH` (si el velocímetro no coincide co
 - `webdrive.lua` muestra IP, puerto y PIN para la app.
 - Roleo por susurro para las acciones sin equivalente nativo, y puerta con `openCarDoor`.
 - El panel del vehículo muestra también la marcha real (`getCarCurrentGear`).
+- Dirección de ±128 (antes ±105) y volante de vuelta y media; retorno suave al soltar.
+- Tolerancia a cortes de señal (mantener la última entrada y soltar gradualmente).
+- Íconos en los botones, nuevo modelo de volante y de pedales, y caja de cambios por deslizamiento con bloqueo de reversa en movimiento.
 - La página web `AnalogControlWeb.html` sigue funcionando sin cambios.
 
 ## Pruebas

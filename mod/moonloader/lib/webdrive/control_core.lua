@@ -164,6 +164,10 @@ function Core.validateConfig(config)
     if not isIntegerInRange(config.INPUT_TIMEOUT_MS, 100, 5000) then
         return nil, 'INPUT_TIMEOUT_MS must be from 100 to 5000'
     end
+    if not isIntegerInRange(config.HOLD_LAST_MS, 0, 10000)
+        or not isIntegerInRange(config.RELEASE_RAMP_MS, 0, 10000) then
+        return nil, 'HOLD_LAST_MS and RELEASE_RAMP_MS must be from 0 to 10000'
+    end
     if not isFiniteNumber(config.STOP_BRAKE_SPEED)
         or config.STOP_BRAKE_SPEED < 0
         or config.STOP_BRAKE_SPEED > 10 then
@@ -275,6 +279,32 @@ function Core.isInputFresh(now, lastInputAt, timeout)
         return false
     end
     return Core.elapsedMs(now, lastInputAt) <= timeout
+end
+
+-- Estado de la senal segun la antiguedad (ms) de la ultima entrada recibida.
+-- Devuelve factor, modo:
+--   1, 'live'   llegan datos con normalidad
+--   1, 'hold'   senal perdida: se sigue aplicando la ultima entrada
+--   0..1,'ramp' se esta soltando de forma gradual
+--   0, 'lost'   ya se solto todo
+function Core.signalState(ageMs, config)
+    if ageMs <= config.INPUT_TIMEOUT_MS then
+        return 1, 'live'
+    end
+    local lostFor = ageMs - config.INPUT_TIMEOUT_MS
+    if lostFor <= config.HOLD_LAST_MS then
+        return 1, 'hold'
+    end
+    local ramp = lostFor - config.HOLD_LAST_MS
+    if ramp < config.RELEASE_RAMP_MS then
+        return 1 - ramp / config.RELEASE_RAMP_MS, 'ramp'
+    end
+    return 0, 'lost'
+end
+
+-- Multiplica un valor de tecla (puede ser negativo) por un factor 0..1.
+function Core.scaleInput(value, factor)
+    return round(value * factor)
 end
 
 function Core.percentToInput(percent, limit)

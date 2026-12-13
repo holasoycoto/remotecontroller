@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.webdrive.remote.LinkStatus
+import app.webdrive.remote.R
 import app.webdrive.remote.RemoteViewModel
 import app.webdrive.remote.net.VehicleState
 import kotlinx.coroutines.delay
@@ -56,6 +57,7 @@ private fun Slot(number: Int, vehicle: VehicleState, diameter: Dp, vm: RemoteVie
         activeColor = spec.color,
         subLabel = spec.levelLabels?.getOrNull(value),
         blink = spec.blink,
+        icon = spec.levelIcons?.getOrNull(value) ?: spec.icon,
         onClick = { vm.cycle(spec.action, spec.levels) }
     )
 }
@@ -142,6 +144,12 @@ fun ControllerScreen(vm: RemoteViewModel) {
         val columnWidth = wheelSize * 1.15f
         val address = "${connection.host}:${connection.port}"
 
+        // La caja de cambios va en el centro de abajo, lejos de los pedales, para no tocarla
+        // por accidente. Si la pantalla es muy angosta, vuelve junto a los pedales.
+        val shifterWidth = h * 0.11f
+        val shifterHeight = h * 0.32f
+        val shifterInCenter = maxWidth - columnWidth * 2f >= shifterWidth + gap * 4f
+
         // ----- Izquierda: info de la app (1), botones (2-4, 6-8), volante (11), bocina (12), giros (9, 10)
         Box(
             Modifier
@@ -193,7 +201,7 @@ fun ControllerScreen(vm: RemoteViewModel) {
             ) {
                 SteeringWheel(
                     diameter = wheelSize,
-                    onSteer = { percent, down -> vm.wheel(percent, down) },
+                    onSteer = { percent, active -> vm.wheel(percent, active) },
                     onHorn = { pressed -> vm.horn(pressed) }
                 )
                 TurnSignalButton(
@@ -280,16 +288,19 @@ fun ControllerScreen(vm: RemoteViewModel) {
                 horizontalArrangement = Arrangement.spacedBy(gap),
                 verticalAlignment = Alignment.Bottom
             ) {
-                GearShifter(
-                    selected = gear,
-                    modifier = Modifier
-                        .width(h * 0.10f)
-                        .height(h * 0.30f),
-                    onSelect = { vm.selectGear(it) }
-                )
+                if (!shifterInCenter) {
+                    GearShifter(
+                        selected = gear,
+                        modifier = Modifier
+                            .width(shifterWidth)
+                            .height(shifterHeight),
+                        onSelect = { vm.requestGear(it) }
+                    )
+                }
                 Pedal(
                     label = "FRENO",
                     color = Palette.red,
+                    icon = R.drawable.ic_brake,
                     modifier = Modifier
                         .width(h * 0.20f)
                         .height(h * 0.29f),
@@ -298,6 +309,7 @@ fun ControllerScreen(vm: RemoteViewModel) {
                 Pedal(
                     label = "ACEL.",
                     color = Palette.green,
+                    icon = R.drawable.ic_throttle,
                     modifier = Modifier
                         .width(h * 0.15f)
                         .height(h * 0.33f),
@@ -306,12 +318,23 @@ fun ControllerScreen(vm: RemoteViewModel) {
             }
         }
 
+        if (shifterInCenter) {
+            GearShifter(
+                selected = gear,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .width(shifterWidth)
+                    .height(shifterHeight),
+                onSelect = { vm.requestGear(it) }
+            )
+        }
+
         notice?.let { message ->
             NoticePill(
                 message = message,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 12.dp)
+                    .align(Alignment.TopCenter)
+                    .padding(top = 8.dp)
             )
         }
 

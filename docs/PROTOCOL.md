@@ -27,12 +27,12 @@ Ambos `POST` responden **`200 OK` con el estado del vehículo** (ver abajo), de 
 | `pin`      | 8 dígitos      | |
 | `enabled`  | `0` / `1`      | `1` mientras el usuario toca volante o pedales. Con `0` el mod suelta dirección, acelerador y freno |
 | `gear`     | `R` `N` `D`    | |
-| `steering` | `-100..100`    | % de giro |
+| `steering` | `-100..100`    | % de giro; el mod lo convierte a `STEERING_LIMIT` (128 = tope de la tecla de dirección del juego) |
 | `throttle` | `0..100`       | |
 | `brake`    | `0..100`       | |
 | `horn`     | `0` / `1`      | **Nuevo en v2**, opcional (la página web vieja no lo manda). Se atiende aunque `enabled=0` |
 
-Si pasan `INPUT_TIMEOUT_MS` (500 ms) sin recibir un `/input`, el mod suelta todas las teclas y cancela el crucero.
+**Pérdida de señal.** Si pasan `INPUT_TIMEOUT_MS` (500 ms) sin recibir un `/input`, el mod sigue aplicando la última entrada durante `HOLD_LAST_MS` (1500 ms); luego dirección, acelerador y freno bajan linealmente a cero durante `RELEASE_RAMP_MS` (1000 ms), y al terminar suelta todas las teclas y cancela el crucero. La bocina se suelta apenas se pierde la señal. En cuanto llega un `/input` nuevo se vuelve al control normal.
 
 Reglas de pedales: en `D`, el acelerador acelera y el freno frena (solo con el auto en movimiento, para no pasar a reversa estando detenido). En `R` es al revés: el acelerador usa la tecla de freno del juego (que hace retroceder) y el pedal de freno frena el retroceso (también solo en movimiento). En `N` solo hay dirección.
 

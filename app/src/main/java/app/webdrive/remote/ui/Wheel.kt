@@ -1,5 +1,6 @@
 package app.webdrive.remote.ui
 
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -9,11 +10,14 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -24,32 +28,45 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.webdrive.remote.R
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.roundToInt
 
-/** Giro del volante (en grados) que equivale a +-100 % de direccion. */
-private const val MAX_WHEEL_DEGREES = 135f
+/**
+ * Giro del volante, en grados, que equivale a +-100 % de direccion: vuelta y media hacia
+ * cada lado (540 grados), como en un simulador. Bajalo para un volante mas "rapido".
+ */
+private const val MAX_WHEEL_DEGREES = 540f
 
 private fun steeringPercent(rotation: Float): Int =
     (rotation / MAX_WHEEL_DEGREES * 100f).roundToInt().coerceIn(-100, 100)
 
 /**
  * Volante (11) con bocina (12) en el centro.
- * Se gira arrastrando el dedo alrededor del centro; al soltar vuelve solo a cero.
+ *
+ * Se gira arrastrando el dedo alrededor del centro (se puede dar mas de una vuelta). Al soltar,
+ * vuelve solo a cero de forma suave y la direccion que se manda al juego baja junto con el.
+ * [onSteer] recibe el porcentaje y si el volante esta "activo": tocado o volviendo al centro.
  */
 @Composable
 fun SteeringWheel(
     diameter: Dp,
     modifier: Modifier = Modifier,
-    onSteer: (percent: Int, down: Boolean) -> Unit,
+    onSteer: (percent: Int, active: Boolean) -> Unit,
     onHorn: (pressed: Boolean) -> Unit
 ) {
     var rotation by remember { mutableFloatStateOf(0f) }
@@ -57,21 +74,25 @@ fun SteeringWheel(
     var hornDown by remember { mutableStateOf(false) }
     val currentOnSteer by rememberUpdatedState(onSteer)
     val currentOnHorn by rememberUpdatedState(onHorn)
+    val percent by remember { derivedStateOf { steeringPercent(rotation) } }
 
-    // Al soltar, el volante vuelve al centro y la direccion baja con el.
+    // Retorno al centro: resorte sin rebote y blando, para que sea gradual.
     LaunchedEffect(dragging) {
-        if (!dragging && rotation != 0f) {
-            animate(
-                initialValue = rotation,
-                targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.75f, stiffness = 300f)
-            ) { value, _ ->
-                rotation = value
-                currentOnSteer(steeringPercent(value), false)
-            }
-            rotation = 0f
+        if (dragging) return@LaunchedEffect
+        if (rotation == 0f) {
             currentOnSteer(0, false)
+            return@LaunchedEffect
         }
+        animate(
+            initialValue = rotation,
+            targetValue = 0f,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 70f)
+        ) { value, _ ->
+            rotation = value
+            currentOnSteer(steeringPercent(value), true)
+        }
+        rotation = 0f
+        currentOnSteer(0, false)
     }
 
     Box(
@@ -111,7 +132,8 @@ fun SteeringWheel(
                         }
                     } finally {
                         dragging = false
-                        currentOnSteer(steeringPercent(rotation), false)
+                        // sigue "activo" mientras vuelve al centro (lo cierra el LaunchedEffect)
+                        currentOnSteer(steeringPercent(rotation), rotation != 0f)
                     }
                 }
             },
@@ -124,25 +146,97 @@ fun SteeringWheel(
         ) {
             val s = this.size.minDimension
             val c = Offset(s / 2f, s / 2f)
-            val ring = s * 0.085f
-            val radius = s / 2f - ring / 2f
-            val metal = Palette.dim
-            val spoke = s * 0.07f
+            val ring = s * 0.105f
+            val rMid = s / 2f - ring / 2f
+            val arcTopLeft = Offset(c.x - rMid, c.y - rMid)
+            val arcSize = Size(rMid * 2f, rMid * 2f)
 
-            drawCircle(Palette.panel, radius = s / 2f, center = c)
-            drawCircle(metal, radius = radius, center = c, style = Stroke(width = ring))
-            drawLine(metal, c, Offset(c.x - radius, c.y), strokeWidth = spoke, cap = StrokeCap.Round)
-            drawLine(metal, c, Offset(c.x + radius, c.y), strokeWidth = spoke, cap = StrokeCap.Round)
-            drawLine(metal, c, Offset(c.x, c.y + radius), strokeWidth = spoke, cap = StrokeCap.Round)
-            // marca en la parte superior para ver cuanto se giro
-            drawLine(
-                Palette.red,
-                Offset(c.x, ring * 0.1f),
-                Offset(c.x, ring * 1.0f),
-                strokeWidth = s * 0.035f
+            // sombra exterior
+            drawCircle(Color(0xFF05080B), radius = s / 2f, center = c)
+
+            // aro de cuero
+            drawCircle(
+                brush = Brush.sweepGradient(
+                    listOf(
+                        Color(0xFF2E3640), Color(0xFF1A2026), Color(0xFF2E3640),
+                        Color(0xFF1A2026), Color(0xFF2E3640)
+                    ),
+                    center = c
+                ),
+                radius = rMid,
+                center = c,
+                style = Stroke(width = ring)
+            )
+
+            // agarres a las 3 y a las 9
+            val grip = Color(0xFF3B4650)
+            drawArc(
+                color = grip, startAngle = -24f, sweepAngle = 48f, useCenter = false,
+                topLeft = arcTopLeft, size = arcSize, style = Stroke(width = ring * 0.9f)
+            )
+            drawArc(
+                color = grip, startAngle = 156f, sweepAngle = 48f, useCenter = false,
+                topLeft = arcTopLeft, size = arcSize, style = Stroke(width = ring * 0.9f)
+            )
+
+            // costura
+            drawCircle(
+                color = Color(0x88E6EDF3),
+                radius = rMid,
+                center = c,
+                style = Stroke(
+                    width = s * 0.009f,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(s * 0.022f, s * 0.018f))
+                )
+            )
+
+            // marca de las 12 para ver cuanto se giro
+            drawArc(
+                color = Palette.amber, startAngle = -96f, sweepAngle = 12f, useCenter = false,
+                topLeft = arcTopLeft, size = arcSize, style = Stroke(width = ring)
+            )
+
+            // radios metalicos (izquierda, derecha y abajo)
+            val spoke = s * 0.085f
+            val reach = rMid - ring / 2f
+            val ends = listOf(
+                Offset(c.x - reach, c.y),
+                Offset(c.x + reach, c.y),
+                Offset(c.x, c.y + reach)
+            )
+            for (end in ends) {
+                drawLine(Color(0xFF5E6975), c, end, strokeWidth = spoke, cap = StrokeCap.Butt)
+                drawLine(Color(0xFF8D99A6), c, end, strokeWidth = spoke * 0.28f, cap = StrokeCap.Butt)
+            }
+
+            // centro
+            val hub = s * 0.19f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(Color(0xFF58636F), Color(0xFF1F262D)),
+                    center = c,
+                    radius = hub
+                ),
+                radius = hub,
+                center = c
+            )
+            drawCircle(Palette.stroke, radius = hub, center = c, style = Stroke(width = s * 0.01f))
+        }
+
+        // porcentaje de giro (no rota con el volante)
+        if (percent != 0) {
+            Text(
+                text = "$percent%",
+                color = if (abs(percent) >= 100) Palette.amber else Palette.dim,
+                fontSize = (diameter.value * 0.07f).sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = diameter * 0.22f)
             )
         }
 
+        // bocina
         Box(
             modifier = Modifier
                 .size(diameter * 0.27f)
@@ -170,13 +264,11 @@ fun SteeringWheel(
                 },
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = "BOCINA",
-                color = if (hornDown) Palette.red else Palette.dim,
-                fontSize = (diameter.value * 0.045f).sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false
+            Icon(
+                painter = painterResource(id = R.drawable.ic_horn),
+                contentDescription = "Bocina",
+                tint = if (hornDown) Palette.red else Palette.dim,
+                modifier = Modifier.size(diameter * 0.14f)
             )
         }
     }
