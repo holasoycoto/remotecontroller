@@ -14,6 +14,7 @@ enum class Gear(val wire: String) {
 /** Acciones discretas que entiende el mod (POST /action). */
 enum class VehicleAction(val wire: String) {
     ENGINE("engine"),
+    LOCK("lock"),
     LIGHTS("lights"),
     HIGH_BEAM("highbeam"),
     HAZARDS("hazards"),
@@ -45,6 +46,7 @@ data class VehicleState(
     val passengerCapacity: Int = 0,
     val active: Boolean = false,
     val engine: Boolean = false,
+    val locked: Boolean = false,
     val lights: Int = 0,        // 0 apagadas, 1 posicion, 2 baja, 3 alta
     val highBeam: Boolean = false,
     val hazards: Boolean = false,
@@ -59,6 +61,7 @@ data class VehicleState(
     /** Valor actual de una accion (0/1, o 0..3 en luces y 0..2 en giro). */
     fun value(action: VehicleAction): Int = when (action) {
         VehicleAction.ENGINE -> engine.toInt()
+        VehicleAction.LOCK -> locked.toInt()
         VehicleAction.LIGHTS -> lights
         VehicleAction.HIGH_BEAM -> highBeam.toInt()
         VehicleAction.HAZARDS -> hazards.toInt()
@@ -121,6 +124,7 @@ object Protocol {
             passengerCapacity = int("paxMax"),
             active = flag("active"),
             engine = flag("engine"),
+            locked = flag("lock"),
             lights = int("lights").coerceIn(0, 3),
             highBeam = flag("highbeam"),
             hazards = flag("hazards"),

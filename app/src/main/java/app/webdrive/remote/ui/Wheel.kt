@@ -44,7 +44,9 @@ import androidx.compose.ui.unit.sp
 import app.webdrive.remote.R
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sign
 
 /**
  * Giro del volante, en grados, que equivale a +-100 % de direccion: vuelta y media hacia
@@ -52,8 +54,20 @@ import kotlin.math.roundToInt
  */
 private const val MAX_WHEEL_DEGREES = 540f
 
-private fun steeringPercent(rotation: Float): Int =
-    (rotation / MAX_WHEEL_DEGREES * 100f).roundToInt().coerceIn(-100, 100)
+/**
+ * Curva de respuesta del volante. Con 1 es lineal; con 2 la direccion es el doble de sensible
+ * cerca del centro (para empezar a doblar no hace falta girar mucho) y se va "aplanando" hacia el
+ * tope, asi que el giro completo se alcanza sin esfuerzo. Mas alto = mas sensible al centro.
+ *
+ * Con 2 y 540 grados: 27 grados = 10 %, 54 = 19 %, 135 = 44 %, 270 = 75 %, 405 = 94 %, 540 = 100 %.
+ */
+private const val STEERING_CURVE = 2f
+
+private fun steeringPercent(rotation: Float): Int {
+    val x = (abs(rotation) / MAX_WHEEL_DEGREES).coerceIn(0f, 1f)
+    val shaped = 1f - (1f - x).pow(STEERING_CURVE)
+    return (sign(rotation) * shaped * 100f).roundToInt().coerceIn(-100, 100)
+}
 
 /**
  * Volante (11) con bocina (12) en el centro.

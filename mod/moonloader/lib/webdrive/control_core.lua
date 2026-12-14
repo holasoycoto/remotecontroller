@@ -8,6 +8,7 @@ local UINT32_RANGE = 4294967296
 -- value va de min a max (enteros).
 Core.ACTIONS = {
     engine    = { min = 0, max = 1 },  -- 0 apagado, 1 encendido
+    lock      = { min = 0, max = 1 },  -- 0 abierto, 1 bloqueado
     lights    = { min = 0, max = 3 },  -- 0 apagadas, 1 posicion, 2 baja, 3 alta
     highbeam  = { min = 0, max = 1 },
     hazards   = { min = 0, max = 1 },  -- balizas
@@ -22,7 +23,7 @@ Core.ACTIONS = {
 -- Orden de los campos en las respuestas (formato clave=valor&clave=valor).
 local STATE_KEYS = {
     'v', 'inCar', 'speed', 'gear', 'gearNum', 'pax', 'paxMax', 'active',
-    'engine', 'lights', 'highbeam', 'hazards', 'signal', 'belt',
+    'engine', 'lock', 'lights', 'highbeam', 'hazards', 'signal', 'belt',
     'handbrake', 'wipers', 'cruise', 'cruiseSpeed', 'door'
 }
 
@@ -31,6 +32,7 @@ local STATUS_LINES = {
     [400] = '400 Bad Request',
     [403] = '403 Forbidden',
     [409] = '409 Conflict',
+    [429] = '429 Too Many Requests',
     [500] = '500 Internal Server Error',
     [501] = '501 Not Implemented'
 }
@@ -179,6 +181,25 @@ function Core.validateConfig(config)
         or config.CLIENT_TIMEOUT_SECONDS <= 0
         or config.CLIENT_TIMEOUT_SECONDS > 60 then
         return nil, 'Invalid HTTP server limits'
+    end
+    if not isIntegerInRange(config.PIN_DIGITS, 4, 8) then
+        return nil, 'PIN_DIGITS must be from 4 to 8'
+    end
+    if not isIntegerInRange(config.AUTH_MAX_FAILURES, 1, 100)
+        or not isIntegerInRange(config.AUTH_WINDOW_MS, 1000, 600000) then
+        return nil, 'Invalid AUTH_MAX_FAILURES / AUTH_WINDOW_MS'
+    end
+    if type(config.SIGNAL_AUTO_CANCEL) ~= 'boolean'
+        or not isFiniteNumber(config.SIGNAL_ARM_PERCENT)
+        or not isFiniteNumber(config.SIGNAL_RELEASE_PERCENT)
+        or config.SIGNAL_ARM_PERCENT < 1 or config.SIGNAL_ARM_PERCENT > 100
+        or config.SIGNAL_RELEASE_PERCENT < 0
+        or config.SIGNAL_RELEASE_PERCENT >= config.SIGNAL_ARM_PERCENT then
+        return nil, 'Invalid turn signal auto-cancel settings'
+    end
+    if type(config.READ_REAL_STATE) ~= 'table'
+        or not isIntegerInRange(config.CONFIRM_TIMEOUT_MS, 200, 10000) then
+        return nil, 'Invalid READ_REAL_STATE / CONFIRM_TIMEOUT_MS'
     end
     if not isFiniteNumber(config.SPEED_TO_KMH) or config.SPEED_TO_KMH <= 0 then
         return nil, 'SPEED_TO_KMH must be a positive number'
@@ -432,6 +453,58 @@ function Core.roleNext(queue, now, config)
     return nil
 end
 
+-- Luces de giro que se apagan solas ---------------------------------------------
+
+function Core.newTurnTracker()
+    return { signal = 0, armed = false }
+end
+
+-- steering: porcentaje de giro de la app (-100 izquierda .. 100 derecha).
+-- Devuelve true cuando la luz debe apagarse: el volante se giro hacia el lado de la luz
+-- (>= SIGNAL_ARM_PERCENT) y despues volvio casi al centro (<= SIGNAL_RELEASE_PERCENT).
+function Core.turnSignalShouldCancel(tracker, signal, steering, config)
+    if signal == 0 then
+        tracker.signal = 0
+        tracker.armed = false
+        return false
+    end
+    if tracker.signal ~= signal then
+        tracker.signal = signal
+        tracker.armed = false
+    end
+
+    local direction = (signal == 1) and -1 or 1
+    local toward = steering * direction
+    if not tracker.armed then
+        if toward >= config.SIGNAL_ARM_PERCENT then
+            tracker.armed = true
+        end
+        return false
+    end
+    return toward <= config.SIGNAL_RELEASE_PERCENT
+end
+
+-- Proteccion contra adivinar el PIN ---------------------------------------------
+
+function Core.newAuthGuard()
+    return { failures = {} }
+end
+
+function Core.authAllowed(guard, now, config)
+    local kept = {}
+    for _, at in ipairs(guard.failures) do
+        if Core.elapsedMs(now, at) <= config.AUTH_WINDOW_MS then
+            kept[#kept + 1] = at
+        end
+    end
+    guard.failures = kept
+    return #kept < config.AUTH_MAX_FAILURES
+end
+
+function Core.authFailed(guard, now)
+    guard.failures[#guard.failures + 1] = now
+end
+
 -- Velocidad crucero (PI) -----------------------------------------------------
 
 function Core.newCruise()
@@ -472,6 +545,7 @@ function Core.buildSnapshot(state, info, input)
         paxMax = info.paxMax or 0,
         active = info.active and 1 or 0,
         engine = engine,
+        lock = state.lock,
         lights = state.lights,
         highbeam = state.highbeam,
         hazards = state.hazards,

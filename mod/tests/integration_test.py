@@ -48,7 +48,12 @@ def read_lines(name):
 
 
 def keys():
-    return dict(l.split('=') for l in read_lines('keys.txt'))
+    for _ in range(20):   # por si justo se esta reemplazando el archivo
+        lines = read_lines('keys.txt')
+        if lines:
+            return dict(l.split('=') for l in lines)
+        time.sleep(0.01)
+    raise RuntimeError('keys.txt vacio')
 
 
 def request(method, path, body='', headers=None):
@@ -58,6 +63,10 @@ def request(method, path, body='', headers=None):
     text = response.read().decode()
     conn.close()
     return response.status, text
+
+
+def sent_chat():
+    return read_lines('chat_sent.log')
 
 
 def parse_state(text):
@@ -96,13 +105,14 @@ server = subprocess.Popen(['lua5.1', 'tests/run_server.lua'], cwd=MOD, env=env,
 try:
     for _ in range(100):
         for line in read_lines('chat_messages.log'):
-            match = re.search(r'PIN: (\d{8})', line)
+            match = re.search(r'PIN: (\d+)', line)
             if match:
                 pin = match.group(1)
         if pin:
             break
         time.sleep(0.05)
     check('el servidor arranca y muestra el PIN', pin is not None)
+    check('el PIN tiene 4 digitos', pin is not None and len(pin) == 4, pin)
     if pin is None:
         print(server.stdout.read().decode())
         sys.exit(1)
@@ -164,11 +174,42 @@ try:
     hold(0.1, enabled=0)
 
     # --- acciones ----------------------------------------------------------
-    status, body = send_action('engine', 0)
-    check('engine=0', status == 200 and parse_state(body)['engine'] == '0', body)
-    check('switchCarEngine(false) llamado', 'switchCarEngine false' in read_lines('natives.log'))
+    # --- motor y bloqueo: los maneja el servidor con /engine y /lock ------------------
+    status, body = send_action('engine', 0)          # el mock arranca con el motor encendido
+    check('engine=0: se muestra de inmediato', status == 200 and parse_state(body)['engine'] == '0', body)
+    check('engine=0: manda "/engine" una vez', sent_chat().count('/engine') == 1, sent_chat())
+    status, body = send_action('engine', 0)          # doble toque antes de que el juego confirme
+    check('doble toque: NO manda "/engine" otra vez', sent_chat().count('/engine') == 1, sent_chat())
+    check('doble toque: sigue mostrando apagado', parse_state(body)['engine'] == '0', body)
+    time.sleep(0.8)                                  # el "servidor" ya apago el motor
+    state = parse_state(send_input()[1])
+    check('el estado real del motor llega a la app (apagado)', state['engine'] == '0', state)
+    check('el motor sigue apagado, no se revirtio', sent_chat().count('/engine') == 1, sent_chat())
     status, body = send_action('engine', 1)
-    check('engine=1', status == 200 and parse_state(body)['engine'] == '1', body)
+    check('engine=1: manda "/engine" otra vez', status == 200 and sent_chat().count('/engine') == 2, sent_chat())
+    time.sleep(0.8)
+    state = parse_state(send_input()[1])
+    check('el estado real del motor llega a la app (encendido)', state['engine'] == '1', state)
+    send_action('engine', 1)
+    check('pedir lo que ya esta no manda comando', sent_chat().count('/engine') == 2, sent_chat())
+    set_control(inCar=1, speed=10, pax=2, vehicle=100, setengine=0)   # alguien lo apaga a mano en el juego
+    time.sleep(0.2)
+    state = parse_state(send_input()[1])
+    check('un cambio hecho a mano en el juego se refleja en la app', state['engine'] == '0', state)
+    set_control(inCar=1, speed=10, pax=2, vehicle=100, setengine=1)
+    time.sleep(0.2)
+    check('...y al reves', parse_state(send_input()[1])['engine'] == '1')
+    set_control(inCar=1, speed=10, pax=2, vehicle=100, setengine=1)
+
+    status, body = send_action('lock', 1)
+    check('lock=1 aceptado', status == 200 and parse_state(body)['lock'] == '1', body)
+    check('lock=1: manda "/lock"', sent_chat().count('/lock') == 1, sent_chat())
+    send_action('lock', 1)
+    check('lock=1 repetido no manda otro "/lock"', sent_chat().count('/lock') == 1, sent_chat())
+    status, body = send_action('lock', 0)
+    check('lock=0: manda "/lock" para desbloquear', parse_state(body)['lock'] == '0' and sent_chat().count('/lock') == 2, sent_chat())
+    send_action('lock', 1)
+
     status, body = send_action('lights', 2)
     check('lights=2 -> forceCarLights(2)', status == 200 and parse_state(body)['lights'] == '2'
           and 'forceCarLights 2' in read_lines('natives.log'), body)
@@ -235,7 +276,7 @@ try:
     set_control(inCar=1, speed=10, pax=2, vehicle=200)
     time.sleep(0.15)
     state = parse_state(send_input()[1])
-    check('al cambiar de vehiculo se reinicia el estado', state['hazards'] == '0', state)
+    check('al cambiar de vehiculo se reinicia el estado', state['hazards'] == '0' and state['lock'] == '0', state)
     set_control(inCar=0, speed=0, pax=0, vehicle=200)
     time.sleep(0.15)
     state = parse_state(send_input()[1])
@@ -244,9 +285,6 @@ try:
     check('accion fuera del vehiculo -> 409', status == 409, body)
 
     # --- roleo: mensajes de susurro ---------------------------------------------
-    def sent_chat():
-        return read_lines('chat_sent.log')
-
     def wait_for_chat(text, timeout=2.0, times=1):
         """Espera hasta que `text` haya salido al menos `times` veces."""
         end = time.time() + timeout
@@ -320,6 +358,32 @@ try:
     check('al cerrar el chat se envia lo pendiente',
           wait_for_chat('~Driving belt: on', 1.5, times=2) and sent_chat().count('~Driving belt: on') == 2, sent_chat())
 
+    # --- luces de giro que se apagan solas ------------------------------------------
+    time.sleep(0.9)
+    set_control(inCar=1, speed=0, pax=0, vehicle=402)
+    time.sleep(0.3)
+    send_action('signal', 1)
+    check('giro izquierdo: "~Turn signal: left"', wait_for_chat('~Turn signal: left', 2.0), sent_chat())
+    state = parse_state(hold(0.3, enabled=1, gear='D', steering=-15)[1])
+    check('un giro chico del volante no la apaga', state['signal'] == '1', state)
+    hold(0.3, enabled=1, gear='D', steering=-60)
+    state = parse_state(hold(0.2, enabled=1, gear='D', steering=-40)[1])
+    check('girando hacia el lado de la luz sigue encendida', state['signal'] == '1', state)
+    state = parse_state(hold(0.3, enabled=1, gear='D', steering=0)[1])
+    check('al volver el volante al centro se apaga sola', state['signal'] == '0', state)
+    check('...y lo "rolea": "~Turn signal: off"', wait_for_chat('~Turn signal: off', 2.5), sent_chat())
+
+    time.sleep(0.9)
+    send_action('signal', 2)
+    wait_for_chat('~Turn signal: right', 2.0)
+    hold(0.3, enabled=1, gear='D', steering=-70)    # girar al lado contrario no cuenta
+    state = parse_state(hold(0.3, enabled=1, gear='D', steering=0)[1])
+    check('girar al lado contrario no la apaga', state['signal'] == '2', state)
+    hold(0.3, enabled=1, gear='D', steering=55)
+    state = parse_state(hold(0.3, enabled=1, gear='D', steering=0)[1])
+    check('derecha: gira a la derecha y vuelve, se apaga', state['signal'] == '0', state)
+    hold(0.1, enabled=0)
+
     # --- latencia ----------------------------------------------------------
     set_control(inCar=1, speed=0, pax=0, vehicle=300)
     time.sleep(0.15)
@@ -332,6 +396,17 @@ try:
     avg = sum(samples) / len(samples)
     print('     latencia local /input: promedio %.1f ms, max %.1f ms' % (avg, max(samples)))
     check('latencia local razonable (<30 ms)', avg < 30, avg)
+    # --- proteccion contra adivinar el PIN ------------------------------------------------
+    time.sleep(10.5)   # que venza cualquier fallo anterior de la ventana (10 s)
+    codes = [request('POST', '/input', 'pin=0000%d&enabled=0&gear=N&steering=0&throttle=0&brake=0' % i)[0]
+             for i in range(5)]
+    check('5 PIN incorrectos seguidos: 403 cada uno', codes == [403] * 5, codes)
+    status, _ = send_input()
+    check('despues, incluso con el PIN correcto: 429', status == 429, status)
+    check('tambien las acciones: 429', send_action('belt', 1)[0] == 429)
+    time.sleep(10.6)
+    status, _ = send_input()
+    check('al pasar la ventana vuelve a funcionar', status == 200, status)
 finally:
     server.terminate()
     server.wait()

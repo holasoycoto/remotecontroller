@@ -1,6 +1,12 @@
 return {
     -- Servidor HTTP
     PORT = 8765,
+    -- Largo del PIN que se muestra en el chat (4 a 8 digitos).
+    PIN_DIGITS = 4,
+    -- Un PIN corto se puede adivinar probando: tras AUTH_MAX_FAILURES intentos fallidos dentro de
+    -- AUTH_WINDOW_MS se responde 429 a todo (incluso con el PIN correcto) hasta que pase la ventana.
+    AUTH_MAX_FAILURES = 5,
+    AUTH_WINDOW_MS = 10000,
     MAX_REQUEST_BYTES = 8192,
     MAX_CLIENTS = 8,
     CLIENT_TIMEOUT_SECONDS = 3,
@@ -24,11 +30,25 @@ return {
     HOLD_LAST_MS = 1500,
     RELEASE_RAMP_MS = 1000,
 
+    -- Luces de giro que se apagan solas, como en un auto real: se "arman" cuando el volante
+    -- supera SIGNAL_ARM_PERCENT hacia el lado de la luz y se apagan cuando vuelve por debajo
+    -- de SIGNAL_RELEASE_PERCENT. (Porcentajes de giro de la app, 0..100.)
+    SIGNAL_AUTO_CANCEL = true,
+    SIGNAL_ARM_PERCENT = 30,
+    SIGNAL_RELEASE_PERCENT = 8,
+
     -- Informacion del vehiculo
     -- getCarSpeed() * SPEED_TO_KMH = km/h mostrados en la app. Ajustalo si el
     -- velocimetro de tu servidor no coincide.
     SPEED_TO_KMH = 3.6,
     INFO_REFRESH_MS = 250,
+
+    -- Estado "real" que se lee del juego para mantener la app sincronizada (por ejemplo si
+    -- prendes el motor a mano con /engine). Ponlo en false si el estado se ve invertido.
+    -- CONFIRM_TIMEOUT_MS: tras mandar el comando se muestra el valor pedido hasta que el juego
+    -- lo confirme o pase este tiempo (evita que un doble toque mande el comando dos veces).
+    READ_REAL_STATE = { engine = true },
+    CONFIRM_TIMEOUT_MS = 2500,
 
     -- Velocidad crucero (controlador PI)
     CRUISE_MIN_KMH = 15,
@@ -69,11 +89,13 @@ return {
     --   { type = 'chat', commands = { [0] = '/luces off', [1] = '/luces pos' } }
     --                                          un comando distinto por valor
     --   { type = 'none' }                      solo guarda y reporta el estado
-    -- 'native' existe para engine, lights y door. Las acciones que el juego no tiene
+    -- Los comandos que ALTERNAN (/engine, /lock) se mandan solo cuando el estado pedido es
+    -- distinto del actual. 'native' existe para engine, lights y door. Las acciones que el juego no tiene
     -- quedan en 'none': su efecto es el mensaje de ROLE (arriba). Si ademas tu servidor
     -- tiene un comando para alguna, ponle 'chat'.
     BACKENDS = {
-        engine    = { type = 'native' },
+        engine    = { type = 'chat', command = '/engine' },   -- el servidor alterna el motor
+        lock      = { type = 'chat', command = '/lock' },     -- el servidor alterna el bloqueo
         lights    = { type = 'native' },
         highbeam  = { type = 'none' },
         hazards   = { type = 'none' },

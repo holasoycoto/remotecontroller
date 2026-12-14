@@ -7,7 +7,7 @@ Los cuerpos de los pedidos y de las respuestas son texto `clave=valor&clave=valo
 
 ## Autenticación
 
-Cada vez que se carga el mod genera un **PIN de 8 dígitos** y lo muestra en el chat junto con la IP. Todos los `POST` llevan `pin=<PIN>`.
+Cada vez que se carga el mod genera un **PIN de 4 dígitos** (`PIN_DIGITS`, de 4 a 8) y lo muestra en el chat junto con la IP. Todos los `POST` llevan `pin=<PIN>`.
 Si el pedido trae un header `Origin` (un navegador), tiene que coincidir con `http://<Host>`; la app no lo envía.
 
 ## Rutas
@@ -24,7 +24,7 @@ Ambos `POST` responden **`200 OK` con el estado del vehículo** (ver abajo), de 
 
 | Campo      | Valores        | Notas |
 |------------|----------------|-------|
-| `pin`      | 8 dígitos      | |
+| `pin`      | el PIN         | |
 | `enabled`  | `0` / `1`      | `1` mientras el usuario toca volante o pedales. Con `0` el mod suelta dirección, acelerador y freno |
 | `gear`     | `R` `N` `D`    | |
 | `steering` | `-100..100`    | % de giro; el mod lo convierte a `STEERING_LIMIT` (128 = tope de la tecla de dirección del juego) |
@@ -40,17 +40,18 @@ Reglas de pedales: en `D`, el acelerador acelera y el freno frena (solo con el a
 
 | Campo   | Valores |
 |---------|---------|
-| `pin`   | 8 dígitos |
+| `pin`   | el PIN |
 | `name`  | ver tabla |
 | `value` | entero dentro del rango de la acción |
 
 | `name`      | `value` |
 |-------------|---------|
-| `engine`    | 0 apagado, 1 encendido |
+| `engine`    | 0 apagado, 1 encendido. Se ejecuta con el comando `/engine` del servidor (que alterna), solo si el valor pedido difiere del real |
+| `lock`      | 0 desbloqueado, 1 bloqueado. Se ejecuta con el comando `/lock` del servidor (que alterna), solo si el valor pedido difiere del que lleva el mod |
 | `lights`    | 0 apagadas, 1 posición, 2 baja, 3 alta |
 | `highbeam`  | 0 / 1 |
 | `hazards`   | 0 / 1 (balizas). Al encenderlas se apaga la luz de giro |
-| `signal`    | 0 nada, 1 izquierda, 2 derecha. Al elegir una se apagan las balizas |
+| `signal`    | 0 nada, 1 izquierda, 2 derecha. Al elegir una se apagan las balizas. El mod la apaga solo (`SIGNAL_AUTO_CANCEL`) cuando el `steering` supera `SIGNAL_ARM_PERCENT` hacia su lado y luego vuelve por debajo de `SIGNAL_RELEASE_PERCENT` |
 | `belt`      | 0 / 1 |
 | `handbrake` | 0 / 1 |
 | `wipers`    | 0 / 1 |
@@ -62,7 +63,7 @@ La app manda siempre el **valor deseado** (no un "alternar"), así un pedido rep
 ## Respuesta de estado
 
 ```
-v=2&inCar=1&speed=45.2&gear=D&gearNum=3&pax=2&paxMax=3&active=1&engine=1&lights=2&highbeam=0&hazards=0&signal=0&belt=0&handbrake=0&wipers=0&cruise=1&cruiseSpeed=72&door=0
+v=2&inCar=1&speed=45.2&gear=D&gearNum=3&pax=2&paxMax=3&active=1&engine=1&lock=0&lights=2&highbeam=0&hazards=0&signal=0&belt=0&handbrake=0&wipers=0&cruise=1&cruiseSpeed=72&door=0
 ```
 
 | Campo         | Significado |
@@ -74,7 +75,7 @@ v=2&inCar=1&speed=45.2&gear=D&gearNum=3&pax=2&paxMax=3&active=1&engine=1&lights=
 | `gearNum`     | marcha real del auto según `getCarCurrentGear` (0 si no se conoce) |
 | `pax` / `paxMax` | pasajeros (sin contar al conductor) y asientos de pasajero |
 | `active`      | el mod está aplicando los mandos analógicos ahora mismo |
-| `engine` … `door` | estado actual de cada acción. `engine` se lee del juego si existe `isCarEngineOn` |
+| `engine` … `door` | estado actual de cada acción. `engine` se lee del juego con `isCarEngineOn` (mientras se espera la confirmación de `/engine` se informa el valor pedido); `lock` lo lleva el propio mod |
 | `cruiseSpeed` | velocidad objetivo del crucero (0 si está apagado) |
 
 El estado de las acciones se reinicia al subir o bajar de un vehículo.
@@ -94,6 +95,7 @@ Las acciones que el juego no tiene (cinturón, luces de giro, balizas, limpiapar
 |--------|--------|
 | `400`  | Campos faltantes o fuera de rango |
 | `403`  | PIN incorrecto u `Origin` ajeno |
+| `429`  | Demasiados intentos fallidos (`AUTH_MAX_FAILURES` en `AUTH_WINDOW_MS`); responde así a todo, incluso con el PIN correcto, hasta que pase la ventana |
 | `404`  | Ruta desconocida |
 | `409`  | La acción no se puede hacer ahora: no está en un vehículo, chat o diálogo abierto, crucero sin marcha `D` o con poca velocidad |
 | `413`  | Pedido demasiado grande |

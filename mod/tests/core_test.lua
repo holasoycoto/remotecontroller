@@ -140,7 +140,7 @@ state = core.newState()
 state.lights = 2
 local snapshot = core.buildSnapshot(state, { inCar = true, speed = 45.25, pax = 2, paxMax = 3, engine = true, cruiseSpeed = 0, active = true }, { gear = 'D' })
 local body = core.encodeState(snapshot)
-check('encodeState', body:find('^v=2&inCar=1&speed=45.2&gear=D&gearNum=0&pax=2&paxMax=3&active=1&engine=1&lights=2&') ~= nil, body)
+check('encodeState', body:find('^v=2&inCar=1&speed=45.2&gear=D&gearNum=0&pax=2&paxMax=3&active=1&engine=1&lock=0&lights=2&') ~= nil, body)
 
 -- config: ROLE y DOOR_IDS ---------------------------------------------------
 local function withRole(changes)
@@ -188,6 +188,44 @@ core.roleEnqueue(queue, config, 'belt', 1)
 core.roleNext(queue, 4294967000, config)
 core.roleEnqueue(queue, config, 'wipers', 1)
 check('anti-flood con vuelta del temporizador', core.roleNext(queue, 100, config) == nil and core.roleNext(queue, 600, config) == '~Wipers: on')
+
+-- PIN y proteccion contra fuerza bruta ------------------------------------------
+check('PIN_DIGITS=4 es valido', core.validateConfig(config) == true and config.PIN_DIGITS == 4)
+check('PIN_DIGITS=3 se rechaza', core.validateConfig(setmetatable({ PIN_DIGITS = 3 }, { __index = config })) == nil)
+check('PIN_DIGITS=9 se rechaza', core.validateConfig(setmetatable({ PIN_DIGITS = 9 }, { __index = config })) == nil)
+
+local guard = core.newAuthGuard()
+local small = setmetatable({ AUTH_MAX_FAILURES = 3, AUTH_WINDOW_MS = 1000 }, { __index = config })
+check('sin fallos se permite', core.authAllowed(guard, 100, small))
+core.authFailed(guard, 100); core.authFailed(guard, 200)
+check('2 fallos de 3: aun se permite', core.authAllowed(guard, 300, small))
+core.authFailed(guard, 300)
+check('3 fallos: se bloquea', not core.authAllowed(guard, 400, small))
+check('sigue bloqueado casi al final de la ventana', not core.authAllowed(guard, 1050, small))
+check('al vencer el primer fallo se libera', core.authAllowed(guard, 1150, small))
+check('config con AUTH invalido se rechaza', core.validateConfig(setmetatable({ AUTH_MAX_FAILURES = 0 }, { __index = config })) == nil)
+
+-- luces de giro que se apagan solas -----------------------------------------------
+local tracker = core.newTurnTracker()
+check('sin luz no hace nada', core.turnSignalShouldCancel(tracker, 0, -80, config) == false)
+check('izquierda: volante aun al centro no cancela', core.turnSignalShouldCancel(tracker, 1, 0, config) == false)
+check('izquierda: giro chico no arma', core.turnSignalShouldCancel(tracker, 1, -20, config) == false and tracker.armed == false)
+check('izquierda: giro a la izquierda arma', core.turnSignalShouldCancel(tracker, 1, -50, config) == false and tracker.armed == true)
+check('izquierda: sigue girando, no cancela', core.turnSignalShouldCancel(tracker, 1, -35, config) == false)
+check('izquierda: volviendo (20%), todavia no', core.turnSignalShouldCancel(tracker, 1, -20, config) == false)
+check('izquierda: vuelve al centro, cancela', core.turnSignalShouldCancel(tracker, 1, -5, config) == true)
+tracker = core.newTurnTracker()
+core.turnSignalShouldCancel(tracker, 2, -70, config)
+check('derecha: girar al lado contrario no arma', tracker.armed == false and core.turnSignalShouldCancel(tracker, 2, 0, config) == false)
+core.turnSignalShouldCancel(tracker, 2, 60, config)
+check('derecha: giro a la derecha arma', tracker.armed == true)
+check('derecha: vuelve al centro, cancela', core.turnSignalShouldCancel(tracker, 2, 3, config) == true)
+tracker = core.newTurnTracker()
+core.turnSignalShouldCancel(tracker, 1, -60, config)
+check('cambiar de luz reinicia el armado', core.turnSignalShouldCancel(tracker, 2, 0, config) == false and tracker.armed == false)
+check('config con RELEASE >= ARM se rechaza', core.validateConfig(setmetatable({ SIGNAL_RELEASE_PERCENT = 40 }, { __index = config })) == nil)
+check('lock es una accion valida', core.parseAction('pin=1&name=lock&value=1', '1', {}) ~= nil)
+check('lock=2 se rechaza', select(3, core.parseAction('pin=1&name=lock&value=2', '1', {})) == 400)
 
 if failures > 0 then
     print(failures .. ' prueba(s) fallaron')

@@ -59,9 +59,9 @@ Con JDK 17 y el Android SDK (o abriendo la carpeta con Android Studio):
 2. Hace falta **LuaSocket** (`require 'socket'`), igual que con la versión anterior.
 3. Al entrar al juego, el chat muestra algo así:
    ```
-   [WebDrive] App: IP 192.168.0.15 | puerto 8765 | PIN: 04817392
+   [WebDrive] App: IP 192.168.0.15 | puerto 8765 | PIN: 0481
    ```
-   El PIN cambia cada vez que se carga el script.
+   El PIN (4 dígitos por defecto, `PIN_DIGITS` en `config.lua`) cambia cada vez que se carga el script. Como un PIN corto se puede adivinar probando, tras 5 intentos fallidos en 10 segundos el mod responde 429 a todo (incluso con el PIN correcto) hasta que pase esa ventana (`AUTH_MAX_FAILURES`, `AUTH_WINDOW_MS`).
 
 ## Usar la app
 
@@ -89,12 +89,13 @@ Los números son los de `esquema.png`.
 | 1 | Información de la app | Estado, IP:puerto, ping, promedio, jitter, frecuencia (Hz) y errores. Mantener presionado = desconectar |
 | 6 | Luces | Cada toque avanza: apagadas → posición → baja → alta |
 | 7 | Balizas | Alternar. Apaga las luces de giro |
-| 9 / 10 | Luz de giro izquierda / derecha | Alternar. Apagan las balizas |
+| 9 / 10 | Luz de giro izquierda / derecha | Alternar. Apagan las balizas. **Se apagan solas** como en un auto real: giras el volante hacia su lado (más de 30 %) y al volver casi al centro (menos de 8 %) se apagan (`SIGNAL_*` en `config.lua`) |
 | 11 | Volante | Arrastra el dedo alrededor del centro. Vuelta y media (540°) hacia cada lado = giro completo (±128 en el juego). Al soltar vuelve suavemente al centro y la dirección baja con él |
 | 12 | Bocina | Suena mientras la mantienes presionada |
 | 13 | Información del vehículo | Velocidad (km/h), marcha (R/N/D y número real), pasajeros y velocidad del crucero |
 | 14 | Cinturón | Alternar |
-| 15 | Motor | Encender / apagar |
+| 15 | Motor | Encender / apagar con el comando `/engine` del servidor. Se muestra el estado real del motor, así que también refleja lo que hagas a mano en el juego |
+| 16 | Bloqueo | Bloquear / desbloquear el vehículo con el comando `/lock` del servidor |
 | 17 | Freno de mano | Alternar |
 | 18 | Limpiaparabrisas | Alternar |
 | 20 | Velocidad crucero | Fija la velocidad actual (mínimo 15 km/h, solo en `D`). Se cancela al frenar |
@@ -104,7 +105,7 @@ Los números son los de `esquema.png`.
 | 27 | Pedal de freno | La intensidad depende de la altura del dedo. Funciona también en reversa |
 | 28 | Pedal de acelerador | Ídem |
 | 5 | Colapsar fila | Esconde / muestra la fila de botones hacia el borde |
-| 2, 3, 4, 8, 16, 19, 23, 24, 25 | Sin función por ahora | Aparecen como círculos vacíos |
+| 2, 3, 4, 8, 19, 23, 24, 25 | Sin función por ahora | Aparecen como círculos vacíos |
 
 **Para asignar una función a un botón libre**: agrega una entrada en `app/src/main/java/app/webdrive/remote/ui/Slots.kt` (clave = número del esquema) y la acción en `Protocol.kt` / `control_core.lua` (`Core.ACTIONS`).
 
@@ -116,7 +117,7 @@ Está en `mod/moonloader/lib/webdrive/config.lua`. Hay dos mecanismos que se com
 
 | `type` | Qué hace |
 |--------|----------|
-| `native` | Usa funciones de MoonLoader (solo para `engine`, `lights` y `door`) |
+| `native` | Usa funciones de MoonLoader (solo para `engine`, `lights` y `door`; el motor ya no va por acá, ver abajo) |
 | `key` | Mantiene presionada una tecla de `game.keys.vehicle` mientras la acción esté activa |
 | `chat` | Envía un comando al servidor cuando cambia el valor: `{ type = 'chat', command = '/baliza' }` o uno por valor: `{ type = 'chat', commands = { [0] = '/luces off', [2] = '/luces baja' } }` |
 | `none` | No hace nada en el juego; solo guarda y reporta el estado |
@@ -127,7 +128,8 @@ Lo que el juego no tiene de forma nativa se simula con un mensaje al servidor ca
 
 | Acción | Efecto en el juego | Susurro |
 |--------|--------------------|---------------------------|
-| Motor | `switchCarEngine` (se lee con `isCarEngineOn`) | no |
+| Motor | `chat`: `/engine` (el servidor alterna). Solo se envía si el estado pedido es distinto del real (`isCarEngineOn`) y un doble toque no lo manda dos veces | no |
+| Bloqueo | `chat`: `/lock` (el servidor alterna). Solo se envía si el estado pedido es distinto del que lleva el mod | no |
 | Luces | `forceCarLights` (apagadas / encendidas) | `Lights: off / parking / low beam / high beam` |
 | Puerta | `openCarDoor` (ids en `DOOR_IDS`, por defecto la delantera derecha) / `closeAllCarDoors` | `Door: open / closed` |
 | Freno de mano | tecla `HANDBRAKE` | no |
@@ -138,6 +140,8 @@ Lo que el juego no tiene de forma nativa se simula con un mensaje al servidor ca
 | Balizas | — | `Hazard lights: on / off` |
 | Limpiaparabrisas | — | `Wipers: on / off` |
 | Luz alta | — | `High beam: on / off` |
+
+**Sobre el bloqueo:** MoonLoader no tiene ninguna función para *leer* si el vehículo está bloqueado (`lockCarDoors` solo escribe), así que el mod lleva la cuenta de lo que él mismo pidió y asume "desbloqueado" al subir a un vehículo. Si bloqueas o desbloqueas a mano con `/lock`, el botón puede quedar invertido: tócalo una vez más para volver a sincronizar. Con el motor no pasa: se lee el estado real (si ves el botón invertido, pon `READ_REAL_STATE = { engine = false }` en `config.lua`).
 
 Las funciones nativas que usa el mod están todas en la lista de MoonLoader que compartiste. Lo único que esa lista no cubre son los **nombres de las teclas** de `game.keys.vehicle` (`HANDBRAKE`, `HORN`, y `GOLEFT_GORIGHT`, `ACCELERATE`, `BRAKE` de la versión anterior): si alguno no existe en tu versión, el mod avisa en el chat.
 
@@ -153,6 +157,10 @@ Otros ajustes de `config.lua`: `STEERING_LIMIT` (128 = giro completo del juego),
 - El panel del vehículo muestra también la marcha real (`getCarCurrentGear`).
 - Dirección de ±128 (antes ±105) y volante de vuelta y media; retorno suave al soltar.
 - Tolerancia a cortes de señal (mantener la última entrada y soltar gradualmente).
+- Volante con curva de respuesta: más sensible cerca del centro, para empezar a doblar sin girar de más (`STEERING_CURVE` en `Wheel.kt`).
+- Luces de giro que se apagan solas.
+- PIN de 4 dígitos (con protección contra intentos repetidos).
+- Motor con `/engine` y botón de bloqueo con `/lock`.
 - Íconos en los botones, nuevo modelo de volante y de pedales, y caja de cambios por deslizamiento con bloqueo de reversa en movimiento.
 - La página web `AnalogControlWeb.html` sigue funcionando sin cambios.
 

@@ -12,6 +12,7 @@ local gameAdapter = nil
 local httpServer = nil
 local config = nil
 local pin = nil
+local authGuard = nil
 local lastInputAt = 0
 local vehicleState = nil
 local currentInput = {
@@ -108,8 +109,14 @@ local function createHttpServer(httpModule, pageContents)
 
     -- POST /input: mandos analogicos (latido ~10-20 Hz). Responde el estado.
     function handlers.input(body, headers)
+        local now = getGameTimer()
+        if not core.authAllowed(authGuard, now, config) then
+            return core.statusLine(429), 'Too many failed attempts'
+        end
+
         local input, inputError, status = core.parseInput(body, pin, headers)
         if not input then
+            if status == 403 then core.authFailed(authGuard, now) end
             return core.statusLine(status), inputError
         end
 
@@ -120,8 +127,14 @@ local function createHttpServer(httpModule, pageContents)
 
     -- POST /action: acciones discretas (motor, luces, balizas...). Responde el estado.
     function handlers.action(body, headers)
+        local now = getGameTimer()
+        if not core.authAllowed(authGuard, now, config) then
+            return core.statusLine(429), 'Too many failed attempts'
+        end
+
         local action, actionError, status = core.parseAction(body, pin, headers)
         if not action then
+            if status == 403 then core.authFailed(authGuard, now) end
             return core.statusLine(status), actionError
         end
 
@@ -174,7 +187,8 @@ function main()
     vehicleState = core.newState()
 
     math.randomseed(os.time() + math.floor(os.clock() * 1000))
-    pin = string.format('%08d', math.random(0, 99999999))
+    pin = string.format('%0' .. config.PIN_DIGITS .. 'd', math.random(0, math.floor(10 ^ config.PIN_DIGITS) - 1))
+    authGuard = core.newAuthGuard()
     httpServer = createHttpServer(httpModule, pageContents)
     if not httpServer then return end
 

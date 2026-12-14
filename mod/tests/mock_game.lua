@@ -47,11 +47,14 @@ end
 
 local keyState = {}
 local function dumpKeys()
-    local file = realOpen(dir .. '/keys.txt', 'w')
+    -- escritura atomica (archivo temporal + rename): el test lo lee en cualquier momento
+    local temp = dir .. '/keys.tmp'
+    local file = realOpen(temp, 'w')
     for id, name in pairs(keyNames) do
         file:write(name, '=', tostring(keyState[id] or 0), '\n')
     end
     file:close()
+    os.rename(temp, dir .. '/keys.txt')
 end
 
 local engineOn = true
@@ -75,10 +78,32 @@ function setGameKeyState(id, value)
     end
 end
 
-function sampSendChat(text) append('chat_sent.log', text) end
+-- El "servidor" alterna el motor con /engine (con retardo, como en la vida real).
+local toggles = {}
+function sampSendChat(text)
+    append('chat_sent.log', text)
+    if text == '/engine' then
+        toggles[#toggles + 1] = { at = socket.gettime() + 0.3 }
+    end
+end
 function sampAddChatMessage(text) append('chat_messages.log', text) end
 
-function isCarEngineOn() return engineOn end
+local forcedEngine = nil
+function isCarEngineOn()
+    local now = socket.gettime()
+    for i = #toggles, 1, -1 do
+        if now >= toggles[i].at then
+            engineOn = not engineOn
+            table.remove(toggles, i)
+        end
+    end
+    -- el test puede "prender el motor a mano" con setengine=0/1 (se aplica una sola vez por cambio)
+    if control.setengine ~= nil and control.setengine ~= forcedEngine then
+        forcedEngine = control.setengine
+        engineOn = (control.setengine == '1')
+    end
+    return engineOn
+end
 function switchCarEngine(_, on)
     engineOn = on and true or false
     append('natives.log', 'switchCarEngine ' .. tostring(engineOn))

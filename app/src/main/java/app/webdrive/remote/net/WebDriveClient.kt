@@ -89,6 +89,7 @@ class WebDriveClient(
                 body.contains("Speed too low") -> "Velocidad muy baja para activar el crucero."
                 else -> "El juego rechazó la acción."
             }
+            429 -> "Demasiados intentos con un PIN incorrecto. Espera unos segundos y vuelve a probar."
             501 -> "Esta función no está disponible en el servidor."
             400 -> "El servidor rechazó la solicitud."
             else -> "Error del servidor ($code)."

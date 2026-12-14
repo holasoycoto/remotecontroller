@@ -37,12 +37,16 @@ class ProtocolTest {
             "pin=1&name=lights&value=3",
             Protocol.encodeAction("1", VehicleAction.LIGHTS, 3)
         )
+        assertEquals(
+            "pin=1234&name=lock&value=1",
+            Protocol.encodeAction("1234", VehicleAction.LOCK, 1)
+        )
     }
 
     @Test
     fun parseState_readsEveryField() {
         val state = Protocol.parseState(
-            "v=2&inCar=1&speed=45.2&gear=R&gearNum=3&pax=1&paxMax=4&active=1&engine=1&lights=2&highbeam=1" +
+            "v=2&inCar=1&speed=45.2&gear=R&gearNum=3&pax=1&paxMax=4&active=1&engine=1&lock=1&lights=2&highbeam=1" +
                 "&hazards=1&signal=2&belt=1&handbrake=1&wipers=1&cruise=1&cruiseSpeed=80&door=1"
         )
         assertNotNull(state)
@@ -54,6 +58,7 @@ class ProtocolTest {
         assertEquals(1, state.passengers)
         assertEquals(4, state.passengerCapacity)
         assertTrue(state.active && state.engine && state.highBeam && state.hazards)
+        assertTrue(state.locked)
         assertEquals(2, state.lights)
         assertEquals(2, state.signal)
         assertTrue(state.belt && state.handbrake && state.wipers && state.cruise && state.door)
@@ -78,8 +83,9 @@ class ProtocolTest {
 
     @Test
     fun vehicleState_valueMatchesEachAction() {
-        val state = VehicleState(engine = true, lights = 2, signal = 1, cruise = true)
+        val state = VehicleState(engine = true, locked = true, lights = 2, signal = 1, cruise = true)
         assertEquals(1, state.value(VehicleAction.ENGINE))
+        assertEquals(1, state.value(VehicleAction.LOCK))
         assertEquals(2, state.value(VehicleAction.LIGHTS))
         assertEquals(1, state.value(VehicleAction.SIGNAL))
         assertEquals(1, state.value(VehicleAction.CRUISE))
@@ -89,6 +95,7 @@ class ProtocolTest {
     @Test
     fun httpErrors_areTranslated() {
         assertTrue(WebDriveClient.describeHttp(403, "PIN rejected").contains("PIN"))
+        assertTrue(WebDriveClient.describeHttp(429, "Too many failed attempts").contains("Demasiados"))
         assertTrue(WebDriveClient.describeHttp(409, "Not in a vehicle").contains("vehículo"))
         assertTrue(WebDriveClient.describeHttp(409, "Cruise control needs gear D").contains("marcha D"))
     }

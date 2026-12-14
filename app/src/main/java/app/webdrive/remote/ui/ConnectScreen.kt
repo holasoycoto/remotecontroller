@@ -98,7 +98,7 @@ fun ConnectScreen(
             OutlinedTextField(
                 value = pin,
                 onValueChange = { pin = it.filter(Char::isDigit).take(8) },
-                label = { Text("PIN (8 dígitos)") },
+                label = { Text("PIN") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth()

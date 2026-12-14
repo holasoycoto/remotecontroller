@@ -6,6 +6,8 @@ local owned = {}            -- teclas que este modulo esta escribiendo (keyId ->
 local lastVehicle = nil
 local cruise = nil
 local roleQueue = nil
+local turnTracker = nil
+local pending = {}          -- accion -> { value, since }: comando enviado, esperando que el juego lo confirme
 local lastPassengersAt = nil
 local warned = {}
 local warn = function() end
@@ -16,7 +18,7 @@ local info = {
     gearNum = 0,        -- marcha real del auto segun getCarCurrentGear
     pax = 0,
     paxMax = 0,
-    engine = nil,       -- true/false si el juego lo informa, nil si no se puede leer
+    engine = nil,       -- true/false (valor pedido hasta que el juego lo confirme), nil si no se puede leer
     cruiseSpeed = 0,
     active = false      -- true mientras se aplican los mandos analogicos
 }
@@ -64,7 +66,7 @@ local function countPassengers(vehicle)
     return count, seats
 end
 
-local function refreshInfo(vehicle, now, config)
+local function refreshInfo(core, vehicle, now, config)
     if not vehicle then
         info.inCar = false
         info.speed = 0
@@ -82,9 +84,19 @@ local function refreshInfo(vehicle, now, config)
     local currentGear = native('getCarCurrentGear')
     info.gearNum = currentGear and currentGear(vehicle) or 0
 
-    local engineOn = native('isCarEngineOn')
+    -- El motor lo maneja el servidor (/engine): se lee el estado real. Mientras se espera que
+    -- el comando haga efecto se muestra el valor pedido, para que un segundo toque no lo revierta.
+    local engineOn = config.READ_REAL_STATE.engine and native('isCarEngineOn')
     if engineOn then
-        info.engine = engineOn(vehicle) and true or false
+        local real = engineOn(vehicle) and 1 or 0
+        local waiting = pending.engine
+        if waiting and (real == waiting.value
+            or core.elapsedMs(now, waiting.since) > config.CONFIRM_TIMEOUT_MS) then
+            pending.engine = nil
+            waiting = nil
+        end
+        local shown = waiting and waiting.value or real
+        info.engine = (shown == 1)
     else
         info.engine = nil
     end
@@ -170,92 +182,6 @@ local function updateCruise(core, state, input, mapped, speedKmh, now, config)
     return core.cruiseStep(cruise, speedKmh, now / 1000, config)
 end
 
--- Envia, si toca, el siguiente mensaje de roleo pendiente.
-local function pumpRole(core, now, config)
-    local text = core.roleNext(roleQueue, now, config)
-    if text then
-        local send = native('sampSendChat')
-        if send then
-            send(text)
-        end
-    end
-end
-
-function GameAdapter.update(core, input, lastInputAt, config, state)
-    cruise = cruise or core.newCruise()
-    roleQueue = roleQueue or core.newRoleQueue()
-    local now = getGameTimer()
-    local vehicle = currentVehicle()
-
-    if vehicle ~= lastVehicle then
-        lastVehicle = vehicle
-        core.resetState(state)
-        core.roleReset(roleQueue)
-        cruise = core.newCruise()
-    end
-    refreshInfo(vehicle, now, config)
-
-    local blocked = sampIsChatInputActive() or sampIsDialogActive()
-    if vehicle and not blocked then
-        pumpRole(core, now, config)
-    end
-
-    local factor, mode = 0, 'lost'
-    if input then
-        factor, mode = core.signalState(core.elapsedMs(now, lastInputAt), config)
-    end
-
-    if not vehicle or not input or mode == 'lost' then
-        if state.cruise == 1 then
-            stopCruise(state)
-        end
-        GameAdapter.release()
-        return
-    end
-
-    if blocked then
-        GameAdapter.release()
-        return
-    end
-
-    local rawSpeed = getCarSpeed(vehicle)
-    local mapped = core.mapInput(input, rawSpeed, config)
-    local desired = {}
-
-    if input.enabled then
-        desired[vehicleKeys.GOLEFT_GORIGHT] = mapped.steering
-        desired[vehicleKeys.ACCELERATE] = mapped.accelerate
-        desired[vehicleKeys.BRAKE] = mapped.brake
-    end
-
-    local cruiseAccelerate = updateCruise(core, state, input, mapped, info.speed, now, config)
-    if cruiseAccelerate then
-        desired[vehicleKeys.ACCELERATE] = math.max(desired[vehicleKeys.ACCELERATE] or 0, cruiseAccelerate)
-    end
-
-    -- senal perdida y soltando de a poco: se baja direccion, acelerador y freno
-    if factor < 1 then
-        for keyId, value in pairs(desired) do
-            desired[keyId] = core.scaleInput(value, factor)
-        end
-    end
-
-    for name, backend in pairs(config.BACKENDS) do
-        if backend.type == 'key' then
-            local keyId = vehicleKeys[backend.key]
-            if keyId == nil then
-                warnOnce('key:' .. name, 'game.keys.vehicle.' .. tostring(backend.key)
-                    .. ' no existe (accion ' .. name .. ')')
-            elseif currentValue(name, state, input, mode) ~= 0 then
-                desired[keyId] = 255
-            end
-        end
-    end
-
-    reconcile(desired)
-    info.active = input.enabled
-end
-
 -- Acciones discretas ----------------------------------------------------------
 
 local NATIVE = {
@@ -303,13 +229,142 @@ local function runBackend(name, value, previous, vehicle, config)
     elseif backend.type == 'chat' then
         if value ~= previous then
             local command = backend.commands and backend.commands[value] or backend.command
-            if command then
-                sampSendChat(command)
+            local send = native('sampSendChat')
+            if command and send then
+                send(command)
+                return true, true
             end
         end
     end
     -- 'key' y 'none': el estado se guarda y, para 'key', update() sostiene la tecla.
+    return true, false
+end
+
+-- Valor que se considera vigente para decidir si hace falta mandar un comando.
+local function shownValue(name, state)
+    if name == 'engine' and info.engine ~= nil then
+        return info.engine and 1 or 0
+    end
+    return state[name]
+end
+
+-- Ejecuta una accion (efecto en el juego + estado + roleo). Lo usan la app (/action) y la
+-- cancelacion automatica de las luces de giro. Devuelve true o nil, mensaje, codigo.
+local function performAction(core, name, value, state, config, vehicle, now)
+    local ok, sent, status = runBackend(name, value, shownValue(name, state), vehicle, config)
+    if not ok then
+        return nil, sent, status
+    end
+    if sent and name == 'engine' and info.engine ~= nil then
+        pending.engine = { value = value, since = now }
+        info.engine = (value == 1)
+    end
+
+    roleQueue = roleQueue or core.newRoleQueue()
+    core.roleEnqueue(roleQueue, config, name, value)
+    for _, effect in ipairs(core.applyAction(state, name, value)) do
+        runBackend(effect.name, effect.value, effect.previous, vehicle, config)
+        core.roleEnqueue(roleQueue, config, effect.name, effect.value)
+    end
     return true
+end
+
+
+-- Envia, si toca, el siguiente mensaje de roleo pendiente.
+local function pumpRole(core, now, config)
+    local text = core.roleNext(roleQueue, now, config)
+    if text then
+        local send = native('sampSendChat')
+        if send then
+            send(text)
+        end
+    end
+end
+
+function GameAdapter.update(core, input, lastInputAt, config, state)
+    cruise = cruise or core.newCruise()
+    roleQueue = roleQueue or core.newRoleQueue()
+    turnTracker = turnTracker or core.newTurnTracker()
+    local now = getGameTimer()
+    local vehicle = currentVehicle()
+
+    if vehicle ~= lastVehicle then
+        lastVehicle = vehicle
+        core.resetState(state)
+        core.roleReset(roleQueue)
+        cruise = core.newCruise()
+        turnTracker = core.newTurnTracker()
+        pending = {}
+    end
+    refreshInfo(core, vehicle, now, config)
+
+    local blocked = sampIsChatInputActive() or sampIsDialogActive()
+    if vehicle and not blocked then
+        pumpRole(core, now, config)
+    end
+
+    local factor, mode = 0, 'lost'
+    if input then
+        factor, mode = core.signalState(core.elapsedMs(now, lastInputAt), config)
+    end
+
+    if not vehicle or not input or mode == 'lost' then
+        if state.cruise == 1 then
+            stopCruise(state)
+        end
+        GameAdapter.release()
+        return
+    end
+
+    if blocked then
+        GameAdapter.release()
+        return
+    end
+
+    -- Luz de giro que se apaga sola al girar el volante hacia su lado y volver al centro.
+    if mode == 'live' and config.SIGNAL_AUTO_CANCEL then
+        local steering = input.enabled and input.steering or 0
+        if core.turnSignalShouldCancel(turnTracker, state.signal, steering, config) then
+            performAction(core, 'signal', 0, state, config, vehicle, now)
+        end
+    end
+
+    local rawSpeed = getCarSpeed(vehicle)
+    local mapped = core.mapInput(input, rawSpeed, config)
+    local desired = {}
+
+    if input.enabled then
+        desired[vehicleKeys.GOLEFT_GORIGHT] = mapped.steering
+        desired[vehicleKeys.ACCELERATE] = mapped.accelerate
+        desired[vehicleKeys.BRAKE] = mapped.brake
+    end
+
+    local cruiseAccelerate = updateCruise(core, state, input, mapped, info.speed, now, config)
+    if cruiseAccelerate then
+        desired[vehicleKeys.ACCELERATE] = math.max(desired[vehicleKeys.ACCELERATE] or 0, cruiseAccelerate)
+    end
+
+    -- senal perdida y soltando de a poco: se baja direccion, acelerador y freno
+    if factor < 1 then
+        for keyId, value in pairs(desired) do
+            desired[keyId] = core.scaleInput(value, factor)
+        end
+    end
+
+    for name, backend in pairs(config.BACKENDS) do
+        if backend.type == 'key' then
+            local keyId = vehicleKeys[backend.key]
+            if keyId == nil then
+                warnOnce('key:' .. name, 'game.keys.vehicle.' .. tostring(backend.key)
+                    .. ' no existe (accion ' .. name .. ')')
+            elseif currentValue(name, state, input, mode) ~= 0 then
+                desired[keyId] = 255
+            end
+        end
+    end
+
+    reconcile(desired)
+    info.active = input.enabled
 end
 
 function GameAdapter.applyAction(core, name, value, state, config, input)
@@ -334,22 +389,9 @@ function GameAdapter.applyAction(core, name, value, state, config, input)
         end
     end
 
-    local ok, message, status = runBackend(name, value, state[name], vehicle, config)
+    local ok, message, status = performAction(core, name, value, state, config, vehicle, getGameTimer())
     if not ok then
         return nil, message, status
-    end
-
-    roleQueue = roleQueue or core.newRoleQueue()
-    core.roleEnqueue(roleQueue, config, name, value)
-    for _, effect in ipairs(core.applyAction(state, name, value)) do
-        runBackend(effect.name, effect.value, effect.previous, vehicle, config)
-        core.roleEnqueue(roleQueue, config, effect.name, effect.value)
-    end
-
-    -- la respuesta de esta misma accion debe reflejar el motor ya cambiado
-    local engineOn = native('isCarEngineOn')
-    if engineOn then
-        info.engine = engineOn(vehicle) and true or false
     end
     return true
 end
